@@ -1,0 +1,80 @@
+import express from 'express'
+import cors from 'cors'
+import dotenv from 'dotenv'
+import { checkDbStatus } from './config/db.js'
+
+dotenv.config()
+
+const app = express()
+const PORT = process.env.PORT || 5000
+const CLIENT_URL = process.env.CLIENT_URL || 'http://localhost:5173'
+
+// Enable Cross-Origin Resource Sharing
+app.use(
+  cors({
+    origin: [CLIENT_URL, 'http://localhost:5173', 'http://127.0.0.1:5173'],
+    credentials: true,
+  })
+)
+
+// Body parsing middleware
+app.use(express.json())
+app.use(express.urlencoded({ extended: true }))
+
+// Root information endpoint
+app.get('/', (req, res) => {
+  res.json({
+    project: 'Book My Slot – PlayMapJS API',
+    version: '1.0.0',
+    phase: 'Phase 1: Project Scaffolding & Health Check',
+    endpoints: {
+      health: '/api/health',
+    },
+  })
+})
+
+// Server Health Check endpoint
+// Does not require database connection to pass
+app.get('/api/health', async (req, res) => {
+  const dbHealth = await checkDbStatus()
+
+  res.status(200).json({
+    status: 'ok',
+    service: 'Book My Slot API',
+    uptimeSeconds: Math.floor(process.uptime()),
+    timestamp: new Date().toISOString(),
+    environment: process.env.NODE_ENV || 'development',
+    database: dbHealth,
+  })
+})
+
+// 404 Handler
+app.use((req, res) => {
+  res.status(404).json({
+    status: 'error',
+    message: `Endpoint ${req.method} ${req.originalUrl} not found.`,
+  })
+})
+
+// Global Error Handler
+app.use((err, req, res, next) => {
+  console.error('[Server Error]:', err)
+  res.status(500).json({
+    status: 'error',
+    message: 'Internal server error occurred.',
+    error: process.env.NODE_ENV === 'development' ? err.message : undefined,
+  })
+})
+
+// Start server
+app.listen(PORT, () => {
+  console.log(`\n======================================================`)
+  console.log(`⚽ Book My Slot – PlayMapJS Backend Server`)
+  console.log(`======================================================`)
+  console.log(`🚀 Server running on: http://localhost:${PORT}`)
+  console.log(`🩺 Health check URL:  http://localhost:${PORT}/api/health`)
+  console.log(`🌐 Allowed Client:    ${CLIENT_URL}`)
+  console.log(`======================================================\n`)
+})
+
+export default app

@@ -1,0 +1,21 @@
+{
+  "name": "book-my-slot",
+  "version": "1.0.0",
+  "description": "PlayMapJS Sports Turf Booking Platform",
+  "private": true,
+  "scripts": {
+    "dev:client": "npm --prefix client run dev",
+    "dev:server": "npm --prefix server run dev",
+    "build:client": "npm --prefix client run build",
+    "install:all": "npm --prefix client install && npm --prefix server install"
+  },
+  "keywords": [
+    "turf-booking",
+    "leaflet",
+    "react",
+    "express",
+    "mysql"
+  ],
+  "author": "",
+  "license": "ISC"
+}
