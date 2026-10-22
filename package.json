@@ -9,7 +9,8 @@
     "build:client": "npm --prefix client run build",
     "install:all": "npm --prefix client install && npm --prefix server install",
     "db:migrate": "npm --prefix server run db:migrate",
-    "db:verify": "npm --prefix server run db:verify"
+    "db:verify": "npm --prefix server run db:verify",
+    "test:auth": "npm --prefix server run test"
   },
   "keywords": [
     "turf-booking",

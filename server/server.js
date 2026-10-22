@@ -2,6 +2,7 @@ import express from 'express'
 import cors from 'cors'
 import dotenv from 'dotenv'
 import { checkDbStatus } from './config/db.js'
+import authRoutes from './routes/authRoutes.js'
 
 dotenv.config()
 
@@ -26,12 +27,21 @@ app.get('/', (req, res) => {
   res.json({
     project: 'Book My Slot – PlayMapJS API',
     version: '1.0.0',
-    phase: 'Phase 1: Project Scaffolding & Health Check',
+    phase: 'Phase 2: Authentication & User Accounts',
     endpoints: {
       health: '/api/health',
+      auth: {
+        register: 'POST /api/auth/register',
+        login: 'POST /api/auth/login',
+        profile: 'GET /api/auth/me',
+      },
     },
   })
 })
+
+// Authentication Routes
+app.use('/api/auth', authRoutes)
+
 
 // Server Health Check endpoint
 // Does not require database connection to pass
