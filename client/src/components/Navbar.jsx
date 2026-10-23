@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Link, useNavigate, useLocation } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
-import { LogOut, User, Shield, Building, Menu, X } from 'lucide-react'
+import { LogOut, User, Shield, Building, Menu, X, Compass, PlusCircle } from 'lucide-react'
 
 export default function Navbar() {
   const { user, isAuthenticated, logout } = useAuth()
@@ -23,29 +23,29 @@ export default function Navbar() {
     switch (user.role) {
       case 'admin':
         return (
-          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-purple-500/10 text-purple-300 border border-purple-500/30">
-            <Shield className="w-3 h-3" />
+          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-purple-500/10 text-purple-300 border border-purple-500/25">
+            <Shield className="w-3 h-3 text-purple-400" />
             Admin
           </span>
         )
       case 'owner':
         return (
           <div className="flex items-center gap-1.5 flex-wrap">
-            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-teal-500/10 text-teal-300 border border-teal-500/30">
-              <Building className="w-3 h-3" />
+            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-teal-500/10 text-teal-300 border border-teal-500/25">
+              <Building className="w-3 h-3 text-teal-400" />
               Turf Owner
             </span>
             {user.owner?.approval_status === 'pending' && (
-              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium bg-amber-500/15 text-amber-300 border border-amber-500/30">
-                Approval Pending
+              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium bg-amber-500/15 text-amber-300 border border-amber-500/25">
+                Pending Approval
               </span>
             )}
           </div>
         )
       default:
         return (
-          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
-            <User className="w-3 h-3" />
+          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/25">
+            <User className="w-3 h-3 text-emerald-400" />
             Customer
           </span>
         )
@@ -53,24 +53,24 @@ export default function Navbar() {
   }
 
   return (
-    <header className="w-full bg-slate-950/80 backdrop-blur-md border-b border-slate-800/80 sticky top-0 z-50">
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 py-4 flex items-center justify-between">
+    <header className="w-full bg-[#080c14]/90 backdrop-blur-md border-b border-slate-800/80 sticky top-0 z-50">
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 py-3.5 flex items-center justify-between">
         {/* Brand Logo */}
         <Link to="/" className="flex items-center gap-3 group">
-          <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-emerald-600 to-teal-400 flex items-center justify-center font-black text-slate-950 text-xl shadow-lg shadow-emerald-500/20 group-hover:scale-105 transition-transform">
+          <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-emerald-600 to-emerald-400 flex items-center justify-center font-black text-slate-950 text-lg shadow-md shadow-emerald-500/15 group-hover:scale-105 transition-all">
             B
           </div>
           <div>
-            <div className="text-xl font-bold tracking-tight text-white flex items-center gap-2">
+            <div className="text-base sm:text-lg font-bold tracking-tight text-white flex items-center gap-2">
               Book My Slot
             </div>
-            <p className="text-[11px] text-emerald-400 font-mono tracking-wider uppercase">
-              PlayMapJS Platform
+            <p className="text-[10px] text-emerald-400 font-mono tracking-wider uppercase font-semibold">
+              PlayMapJS
             </p>
           </div>
         </Link>
 
-        {/* Desktop Navigation */}
+        {/* Desktop Navigation Links */}
         <nav className="hidden md:flex items-center gap-6">
           <Link
             to="/"
@@ -81,10 +81,19 @@ export default function Navbar() {
             Home
           </Link>
 
+          {!isAuthenticated && (
+            <Link
+              to="/register?role=owner"
+              className="text-sm font-medium text-slate-300 hover:text-white transition-colors"
+            >
+              List a Turf
+            </Link>
+          )}
+
           {isAuthenticated ? (
             <div className="flex items-center gap-4 pl-4 border-l border-slate-800">
               <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-full bg-slate-800 border border-slate-700 flex items-center justify-center text-xs font-bold text-slate-200">
+                <div className="w-8 h-8 rounded-full bg-slate-800/80 border border-slate-700 flex items-center justify-center text-xs font-bold text-slate-200">
                   {user.full_name?.charAt(0)?.toUpperCase() || 'U'}
                 </div>
                 <div className="text-left">
@@ -108,13 +117,13 @@ export default function Navbar() {
             <div className="flex items-center gap-3 pl-4 border-l border-slate-800">
               <Link
                 to="/login"
-                className="px-4 py-2 rounded-xl text-sm font-semibold text-slate-300 hover:text-white hover:bg-slate-900 border border-slate-800 transition-all"
+                className="px-4 py-2 rounded-xl text-sm font-semibold text-slate-300 hover:text-white hover:bg-slate-900/80 border border-slate-800 transition-all"
               >
                 Sign In
               </Link>
               <Link
                 to="/register"
-                className="px-4 py-2 rounded-xl text-sm font-semibold bg-emerald-500 hover:bg-emerald-400 active:scale-95 text-slate-950 shadow-lg shadow-emerald-500/20 transition-all"
+                className="px-4 py-2 rounded-xl text-sm font-semibold bg-emerald-500 hover:bg-emerald-400 active:scale-95 text-slate-950 shadow-md shadow-emerald-500/20 transition-all"
               >
                 Register
               </Link>
@@ -128,13 +137,13 @@ export default function Navbar() {
           className="md:hidden p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-900 focus:outline-none"
           aria-label="Toggle navigation menu"
         >
-          {mobileMenuOpen ? <X className="w-6 h-6" /> : <Menu className="w-6 h-6" />}
+          {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
         </button>
       </div>
 
       {/* Mobile Dropdown */}
       {mobileMenuOpen && (
-        <div className="md:hidden border-t border-slate-800 bg-slate-950/95 px-4 py-4 space-y-4">
+        <div className="md:hidden border-t border-slate-800 bg-[#080c14]/98 px-4 py-4 space-y-4">
           <Link
             to="/"
             onClick={() => setMobileMenuOpen(false)}
@@ -142,6 +151,16 @@ export default function Navbar() {
           >
             Home
           </Link>
+
+          {!isAuthenticated && (
+            <Link
+              to="/register?role=owner"
+              onClick={() => setMobileMenuOpen(false)}
+              className="block text-sm font-medium text-slate-300 hover:text-white py-1"
+            >
+              List a Turf
+            </Link>
+          )}
 
           {isAuthenticated ? (
             <div className="pt-3 border-t border-slate-800 space-y-3">
@@ -157,7 +176,7 @@ export default function Navbar() {
               </div>
               <button
                 onClick={handleLogout}
-                className="w-full mt-2 flex items-center justify-center gap-2 px-4 py-2 rounded-xl text-sm font-medium text-red-400 bg-red-500/10 border border-red-500/20 hover:bg-red-500/20 transition-all"
+                className="w-full mt-2 flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium text-red-400 bg-red-500/10 border border-red-500/20 hover:bg-red-500/20 transition-all cursor-pointer"
               >
                 <LogOut className="w-4 h-4" />
                 <span>Log Out</span>

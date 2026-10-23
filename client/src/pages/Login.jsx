@@ -36,7 +36,6 @@ export default function Login() {
     setErrorMessage('')
     setSuccessMessage('')
 
-    // Client-side validations
     const email = formData.email.trim()
     const password = formData.password
 
@@ -67,51 +66,51 @@ export default function Login() {
   }
 
   return (
-    <div className="min-h-[calc(100vh-80px)] flex items-center justify-center py-12 px-4 sm:px-6 lg:px-8">
-      <div className="max-w-md w-full space-y-8">
+    <div className="min-h-[calc(100vh-180px)] flex items-center justify-center py-6 px-4">
+      <div className="max-w-md w-full space-y-6">
         {/* Header */}
         <div className="text-center space-y-2">
-          <div className="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 mb-2">
-            <LogIn className="w-6 h-6" />
+          <div className="inline-flex items-center justify-center w-11 h-11 rounded-2xl bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 mb-1">
+            <LogIn className="w-5 h-5" />
           </div>
-          <h2 className="text-3xl font-extrabold text-white tracking-tight">
-            Sign in to your account
-          </h2>
-          <p className="text-sm text-slate-400">
-            Or{' '}
+          <h1 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
+            Sign In to Book My Slot
+          </h1>
+          <p className="text-xs sm:text-sm text-slate-400">
+            Don't have an account yet?{' '}
             <Link
               to="/register"
               className="font-medium text-emerald-400 hover:text-emerald-300 underline underline-offset-4"
             >
-              create a new account
+              Create an account
             </Link>
           </p>
         </div>
 
-        {/* Form Container */}
-        <div className="bg-slate-900/80 backdrop-blur-md border border-slate-800 rounded-2xl p-6 sm:p-8 shadow-2xl space-y-6">
-          {/* Error Notification */}
+        {/* Card Container */}
+        <div className="bg-slate-900/70 border border-slate-800 rounded-2xl p-6 sm:p-8 shadow-xl space-y-5 backdrop-blur">
+          {/* Error Banner */}
           {errorMessage && (
-            <div className="flex items-start gap-3 p-4 rounded-xl bg-red-500/10 border border-red-500/20 text-red-300 text-sm animate-shake">
-              <AlertCircle className="w-5 h-5 shrink-0 text-red-400 mt-0.5" />
+            <div className="flex items-start gap-3 p-3.5 rounded-xl bg-red-500/10 border border-red-500/20 text-red-300 text-xs sm:text-sm">
+              <AlertCircle className="w-4 h-4 shrink-0 text-red-400 mt-0.5" />
               <span>{errorMessage}</span>
             </div>
           )}
 
-          {/* Success Notification */}
+          {/* Success Banner */}
           {successMessage && (
-            <div className="flex items-start gap-3 p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-300 text-sm">
-              <CheckCircle2 className="w-5 h-5 shrink-0 text-emerald-400 mt-0.5" />
+            <div className="flex items-start gap-3 p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-300 text-xs sm:text-sm">
+              <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400 mt-0.5" />
               <span>{successMessage}</span>
             </div>
           )}
 
-          <form onSubmit={handleSubmit} className="space-y-5">
-            {/* Email Address */}
+          <form onSubmit={handleSubmit} className="space-y-4">
+            {/* Email Field */}
             <div className="space-y-1.5">
               <label
                 htmlFor="email"
-                className="block text-xs font-semibold uppercase tracking-wider text-slate-300"
+                className="block text-[11px] font-semibold uppercase tracking-wider text-slate-300"
               >
                 Email Address
               </label>
@@ -128,16 +127,16 @@ export default function Login() {
                   value={formData.email}
                   onChange={handleChange}
                   placeholder="you@example.com"
-                  className="w-full pl-10 pr-4 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-white placeholder-slate-500 text-sm focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 transition-colors"
+                  className="w-full pl-10 pr-4 py-2.5 bg-[#05080f] border border-slate-800 rounded-xl text-white placeholder-slate-500 text-sm focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 transition-colors"
                 />
               </div>
             </div>
 
-            {/* Password */}
+            {/* Password Field */}
             <div className="space-y-1.5">
               <label
                 htmlFor="password"
-                className="block text-xs font-semibold uppercase tracking-wider text-slate-300"
+                className="block text-[11px] font-semibold uppercase tracking-wider text-slate-300"
               >
                 Password
               </label>
@@ -154,7 +153,7 @@ export default function Login() {
                   value={formData.password}
                   onChange={handleChange}
                   placeholder="••••••••"
-                  className="w-full pl-10 pr-10 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-white placeholder-slate-500 text-sm focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 transition-colors"
+                  className="w-full pl-10 pr-10 py-2.5 bg-[#05080f] border border-slate-800 rounded-xl text-white placeholder-slate-500 text-sm focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 transition-colors"
                 />
                 <button
                   type="button"
@@ -171,7 +170,7 @@ export default function Login() {
             <button
               type="submit"
               disabled={loading}
-              className="w-full flex items-center justify-center gap-2 py-3 px-4 rounded-xl text-sm font-semibold bg-emerald-500 hover:bg-emerald-400 active:scale-98 text-slate-950 shadow-lg shadow-emerald-500/20 disabled:opacity-50 disabled:cursor-not-allowed transition-all cursor-pointer font-sans"
+              className="w-full flex items-center justify-center gap-2 py-3 px-4 rounded-xl text-sm font-semibold bg-emerald-500 hover:bg-emerald-400 active:scale-98 text-slate-950 shadow-md shadow-emerald-500/20 disabled:opacity-50 disabled:cursor-not-allowed transition-all cursor-pointer font-sans"
             >
               {loading ? (
                 <>
@@ -187,9 +186,9 @@ export default function Login() {
             </button>
           </form>
 
-          {/* Quick Demo Credentials Reminder */}
-          <div className="pt-4 border-t border-slate-800/80 text-center text-xs text-slate-400">
-            <span>Customer or Turf Owner? Sign in to manage your bookings and turfs.</span>
+          {/* Footer note */}
+          <div className="pt-3 border-t border-slate-800/80 text-center text-xs text-slate-400">
+            Secure sign in with encrypted tokens &amp; session persistence
           </div>
         </div>
       </div>

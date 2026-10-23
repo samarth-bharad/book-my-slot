@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import {
   UserPlus,
@@ -17,9 +17,13 @@ import {
 
 export default function Register() {
   const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
   const { register, isAuthenticated } = useAuth()
 
-  const [role, setRole] = useState('customer') // 'customer' or 'owner' (never 'admin')
+  // Default to owner if ?role=owner is passed
+  const initialRole = searchParams.get('role') === 'owner' ? 'owner' : 'customer'
+  const [role, setRole] = useState(initialRole)
+
   const [formData, setFormData] = useState({
     full_name: '',
     email: '',
@@ -46,7 +50,6 @@ export default function Register() {
   }
 
   const handleRoleChange = (selectedRole) => {
-    // Strictly prevent setting admin
     if (selectedRole === 'customer' || selectedRole === 'owner') {
       setRole(selectedRole)
       if (errorMessage) setErrorMessage('')
@@ -58,7 +61,6 @@ export default function Register() {
     setErrorMessage('')
     setSuccessMessage('')
 
-    // Client-side validations
     const fullName = formData.full_name.trim()
     const email = formData.email.trim().toLowerCase()
     const phone = formData.phone.trim()
@@ -100,7 +102,7 @@ export default function Register() {
         email,
         phone,
         password,
-        role, // strictly 'customer' or 'owner'
+        role,
         ...(role === 'owner' && {
           business_name: businessName,
           business_address: businessAddress || null,
@@ -111,13 +113,13 @@ export default function Register() {
 
       setSuccessMessage(
         role === 'owner'
-          ? 'Turf Owner account registered successfully! Account submitted for review. Redirecting...'
-          : 'Account registered successfully! Redirecting to dashboard...'
+          ? 'Turf Owner account registered successfully! Redirecting to dashboard...'
+          : 'Customer account registered successfully! Redirecting...'
       )
 
       setTimeout(() => {
         navigate('/', { replace: true })
-      }, 900)
+      }, 800)
     } catch (err) {
       setErrorMessage(err.message || 'Registration failed. Please check your information.')
     } finally {
@@ -126,18 +128,18 @@ export default function Register() {
   }
 
   return (
-    <div className="min-h-[calc(100vh-80px)] flex items-center justify-center py-12 px-4 sm:px-6 lg:px-8">
+    <div className="min-h-[calc(100vh-180px)] flex items-center justify-center py-6 px-4">
       <div className="max-w-lg w-full space-y-6">
         {/* Header */}
         <div className="text-center space-y-2">
-          <div className="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 mb-2">
-            <UserPlus className="w-6 h-6" />
+          <div className="inline-flex items-center justify-center w-11 h-11 rounded-2xl bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 mb-1">
+            <UserPlus className="w-5 h-5" />
           </div>
-          <h2 className="text-3xl font-extrabold text-white tracking-tight">
+          <h1 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
             Create an Account
-          </h2>
-          <p className="text-sm text-slate-400">
-            Already have an account?{' '}
+          </h1>
+          <p className="text-xs sm:text-sm text-slate-400">
+            Already registered?{' '}
             <Link
               to="/login"
               className="font-medium text-emerald-400 hover:text-emerald-300 underline underline-offset-4"
@@ -147,14 +149,14 @@ export default function Register() {
           </p>
         </div>
 
-        {/* Role Selector Tabs (Customer vs Turf Owner) */}
-        <div className="bg-slate-900/90 p-1.5 rounded-2xl border border-slate-800 grid grid-cols-2 gap-2">
+        {/* Role Selector Capsule */}
+        <div className="bg-[#05080f] p-1.5 rounded-2xl border border-slate-800 grid grid-cols-2 gap-2">
           <button
             type="button"
             onClick={() => handleRoleChange('customer')}
             className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-semibold transition-all cursor-pointer ${
               role === 'customer'
-                ? 'bg-emerald-500 text-slate-950 shadow-md shadow-emerald-500/20'
+                ? 'bg-emerald-500 text-slate-950 shadow-md shadow-emerald-500/15'
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
@@ -166,7 +168,7 @@ export default function Register() {
             onClick={() => handleRoleChange('owner')}
             className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-semibold transition-all cursor-pointer ${
               role === 'owner'
-                ? 'bg-teal-500 text-slate-950 shadow-md shadow-teal-500/20'
+                ? 'bg-emerald-500 text-slate-950 shadow-md shadow-emerald-500/15'
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
@@ -176,19 +178,19 @@ export default function Register() {
         </div>
 
         {/* Form Container */}
-        <div className="bg-slate-900/80 backdrop-blur-md border border-slate-800 rounded-2xl p-6 sm:p-8 shadow-2xl space-y-6">
+        <div className="bg-slate-900/70 border border-slate-800 rounded-2xl p-6 sm:p-8 shadow-xl space-y-5 backdrop-blur">
           {/* Error Alert */}
           {errorMessage && (
-            <div className="flex items-start gap-3 p-4 rounded-xl bg-red-500/10 border border-red-500/20 text-red-300 text-sm">
-              <AlertCircle className="w-5 h-5 shrink-0 text-red-400 mt-0.5" />
+            <div className="flex items-start gap-3 p-3.5 rounded-xl bg-red-500/10 border border-red-500/20 text-red-300 text-xs sm:text-sm">
+              <AlertCircle className="w-4 h-4 shrink-0 text-red-400 mt-0.5" />
               <span>{errorMessage}</span>
             </div>
           )}
 
           {/* Success Alert */}
           {successMessage && (
-            <div className="flex items-start gap-3 p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-300 text-sm">
-              <CheckCircle2 className="w-5 h-5 shrink-0 text-emerald-400 mt-0.5" />
+            <div className="flex items-start gap-3 p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-300 text-xs sm:text-sm">
+              <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400 mt-0.5" />
               <span>{successMessage}</span>
             </div>
           )}
@@ -198,7 +200,7 @@ export default function Register() {
             <div className="space-y-1.5">
               <label
                 htmlFor="full_name"
-                className="block text-xs font-semibold uppercase tracking-wider text-slate-300"
+                className="block text-[11px] font-semibold uppercase tracking-wider text-slate-300"
               >
                 Full Name
               </label>
@@ -214,7 +216,7 @@ export default function Register() {
                   value={formData.full_name}
                   onChange={handleChange}
                   placeholder="e.g. Rahul Sharma"
-                  className="w-full pl-10 pr-4 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-white placeholder-slate-500 text-sm focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 transition-colors"
+                  className="w-full pl-10 pr-4 py-2.5 bg-[#05080f] border border-slate-800 rounded-xl text-white placeholder-slate-500 text-sm focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 transition-colors"
                 />
               </div>
             </div>
@@ -224,7 +226,7 @@ export default function Register() {
               <div className="space-y-1.5">
                 <label
                   htmlFor="email"
-                  className="block text-xs font-semibold uppercase tracking-wider text-slate-300"
+                  className="block text-[11px] font-semibold uppercase tracking-wider text-slate-300"
                 >
                   Email Address
                 </label>
@@ -240,7 +242,7 @@ export default function Register() {
                     value={formData.email}
                     onChange={handleChange}
                     placeholder="you@example.com"
-                    className="w-full pl-10 pr-4 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-white placeholder-slate-500 text-sm focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 transition-colors"
+                    className="w-full pl-10 pr-4 py-2.5 bg-[#05080f] border border-slate-800 rounded-xl text-white placeholder-slate-500 text-sm focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 transition-colors"
                   />
                 </div>
               </div>
@@ -248,7 +250,7 @@ export default function Register() {
               <div className="space-y-1.5">
                 <label
                   htmlFor="phone"
-                  className="block text-xs font-semibold uppercase tracking-wider text-slate-300"
+                  className="block text-[11px] font-semibold uppercase tracking-wider text-slate-300"
                 >
                   Phone Number
                 </label>
@@ -264,7 +266,7 @@ export default function Register() {
                     value={formData.phone}
                     onChange={handleChange}
                     placeholder="9876543210"
-                    className="w-full pl-10 pr-4 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-white placeholder-slate-500 text-sm focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 transition-colors"
+                    className="w-full pl-10 pr-4 py-2.5 bg-[#05080f] border border-slate-800 rounded-xl text-white placeholder-slate-500 text-sm focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 transition-colors"
                   />
                 </div>
               </div>
@@ -274,7 +276,7 @@ export default function Register() {
             <div className="space-y-1.5">
               <label
                 htmlFor="password"
-                className="block text-xs font-semibold uppercase tracking-wider text-slate-300"
+                className="block text-[11px] font-semibold uppercase tracking-wider text-slate-300"
               >
                 Password (min. 6 characters)
               </label>
@@ -290,7 +292,7 @@ export default function Register() {
                   value={formData.password}
                   onChange={handleChange}
                   placeholder="••••••••"
-                  className="w-full pl-10 pr-10 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-white placeholder-slate-500 text-sm focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 transition-colors"
+                  className="w-full pl-10 pr-10 py-2.5 bg-[#05080f] border border-slate-800 rounded-xl text-white placeholder-slate-500 text-sm focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 transition-colors"
                 />
                 <button
                   type="button"
@@ -303,18 +305,18 @@ export default function Register() {
               </div>
             </div>
 
-            {/* Turf Owner Specific Fields */}
+            {/* Turf Owner Specific Section */}
             {role === 'owner' && (
-              <div className="pt-3 border-t border-slate-800 space-y-4 animate-fadeIn">
-                <div className="flex items-center gap-2 text-teal-400 text-xs font-semibold uppercase tracking-wider">
+              <div className="pt-3 border-t border-slate-800 space-y-4">
+                <div className="flex items-center gap-2 text-emerald-400 text-xs font-semibold uppercase tracking-wider">
                   <Building className="w-4 h-4" />
-                  <span>Turf Business Information</span>
+                  <span>Turf Facility Details</span>
                 </div>
 
                 <div className="space-y-1.5">
                   <label
                     htmlFor="business_name"
-                    className="block text-xs font-semibold uppercase tracking-wider text-slate-300"
+                    className="block text-[11px] font-semibold uppercase tracking-wider text-slate-300"
                   >
                     Business / Arena Name *
                   </label>
@@ -330,7 +332,7 @@ export default function Register() {
                       value={formData.business_name}
                       onChange={handleChange}
                       placeholder="e.g. Apex Football Arena"
-                      className="w-full pl-10 pr-4 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-white placeholder-slate-500 text-sm focus:outline-none focus:border-teal-500 focus:ring-1 focus:ring-teal-500 transition-colors"
+                      className="w-full pl-10 pr-4 py-2.5 bg-[#05080f] border border-slate-800 rounded-xl text-white placeholder-slate-500 text-sm focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 transition-colors"
                     />
                   </div>
                 </div>
@@ -338,7 +340,7 @@ export default function Register() {
                 <div className="space-y-1.5">
                   <label
                     htmlFor="business_address"
-                    className="block text-xs font-semibold uppercase tracking-wider text-slate-300"
+                    className="block text-[11px] font-semibold uppercase tracking-wider text-slate-300"
                   >
                     Arena Address (City, Area)
                   </label>
@@ -353,19 +355,13 @@ export default function Register() {
                       value={formData.business_address}
                       onChange={handleChange}
                       placeholder="e.g. 100 Ring Road, Bangalore"
-                      className="w-full pl-10 pr-4 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-white placeholder-slate-500 text-sm focus:outline-none focus:border-teal-500 focus:ring-1 focus:ring-teal-500 transition-colors"
+                      className="w-full pl-10 pr-4 py-2.5 bg-[#05080f] border border-slate-800 rounded-xl text-white placeholder-slate-500 text-sm focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 transition-colors"
                     />
                   </div>
                 </div>
 
-                <div className="p-3.5 rounded-xl bg-teal-500/10 border border-teal-500/20 text-xs text-teal-300 space-y-1">
-                  <div className="font-semibold flex items-center gap-1.5">
-                    <Building className="w-3.5 h-3.5" />
-                    Owner Verification Notice
-                  </div>
-                  <p className="text-teal-200/80">
-                    New turf owner registrations are reviewed by platform administrators before turf listings and time slots are published publicly.
-                  </p>
+                <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-xs text-emerald-300/90 leading-relaxed">
+                  Turf owner registrations are reviewed by platform administrators before public slot listings and booking engines go live.
                 </div>
               </div>
             )}
@@ -374,11 +370,7 @@ export default function Register() {
             <button
               type="submit"
               disabled={loading}
-              className={`w-full flex items-center justify-center gap-2 py-3 px-4 rounded-xl text-sm font-semibold text-slate-950 shadow-lg disabled:opacity-50 disabled:cursor-not-allowed transition-all cursor-pointer font-sans ${
-                role === 'owner'
-                  ? 'bg-teal-400 hover:bg-teal-300 shadow-teal-500/20'
-                  : 'bg-emerald-500 hover:bg-emerald-400 shadow-emerald-500/20'
-              }`}
+              className="w-full flex items-center justify-center gap-2 py-3 px-4 rounded-xl text-sm font-semibold bg-emerald-500 hover:bg-emerald-400 active:scale-98 text-slate-950 shadow-md shadow-emerald-500/20 disabled:opacity-50 disabled:cursor-not-allowed transition-all cursor-pointer font-sans"
             >
               {loading ? (
                 <>
@@ -389,16 +381,16 @@ export default function Register() {
                 <>
                   <UserPlus className="w-4 h-4" />
                   <span>
-                    {role === 'owner' ? 'Register as Turf Owner' : 'Register as Customer'}
+                    {role === 'owner' ? 'Register as Turf Owner' : 'Create Customer Account'}
                   </span>
                 </>
               )}
             </button>
           </form>
 
-          {/* Role Restriction Assurance */}
-          <div className="pt-3 border-t border-slate-800/80 text-center text-[11px] text-slate-400">
-            🔒 Protected Registration: Passwords are encrypted with bcrypt. Admin accounts cannot be created publicly.
+          {/* Security note */}
+          <div className="pt-3 border-t border-slate-800/80 text-center text-xs text-slate-400">
+            Passwords hashed with bcrypt. Admin accounts are managed privately.
           </div>
         </div>
       </div>
