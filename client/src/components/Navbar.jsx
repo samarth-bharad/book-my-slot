@@ -81,6 +81,15 @@ export default function Navbar() {
             Home
           </Link>
 
+          <Link
+            to="/turfs"
+            className={`text-sm font-medium transition-colors flex items-center gap-1 ${
+              location.pathname.startsWith('/turfs') ? 'text-emerald-400' : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            <Compass className="w-3.5 h-3.5" /> Explore Turfs
+          </Link>
+
           {!isAuthenticated && (
             <Link
               to="/register?role=owner"
@@ -150,6 +159,14 @@ export default function Navbar() {
             className="block text-sm font-medium text-slate-300 hover:text-white py-1"
           >
             Home
+          </Link>
+
+          <Link
+            to="/turfs"
+            onClick={() => setMobileMenuOpen(false)}
+            className="block text-sm font-medium text-emerald-400 hover:text-emerald-300 py-1 flex items-center gap-1.5"
+          >
+            <Compass className="w-3.5 h-3.5" /> Explore Turfs
           </Link>
 
           {!isAuthenticated && (

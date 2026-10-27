@@ -4,6 +4,8 @@ import Navbar from './components/Navbar'
 import Home from './pages/Home'
 import Login from './pages/Login'
 import Register from './pages/Register'
+import TurfList from './pages/TurfList'
+import TurfDetails from './pages/TurfDetails'
 
 export default function App() {
   return (
@@ -25,6 +27,8 @@ export default function App() {
               <Route path="/" element={<Home />} />
               <Route path="/login" element={<Login />} />
               <Route path="/register" element={<Register />} />
+              <Route path="/turfs" element={<TurfList />} />
+              <Route path="/turfs/:id" element={<TurfDetails />} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
           </main>

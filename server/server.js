@@ -3,6 +3,7 @@ import cors from 'cors'
 import dotenv from 'dotenv'
 import { checkDbStatus } from './config/db.js'
 import authRoutes from './routes/authRoutes.js'
+import turfRoutes from './routes/turfRoutes.js'
 
 dotenv.config()
 
@@ -27,7 +28,7 @@ app.get('/', (req, res) => {
   res.json({
     project: 'Book My Slot – PlayMapJS API',
     version: '1.0.0',
-    phase: 'Phase 2: Authentication & User Accounts',
+    phase: 'Phase 3: Turf Listing System',
     endpoints: {
       health: '/api/health',
       auth: {
@@ -35,12 +36,23 @@ app.get('/', (req, res) => {
         login: 'POST /api/auth/login',
         profile: 'GET /api/auth/me',
       },
+      turfs: {
+        list: 'GET /api/turfs',
+        details: 'GET /api/turfs/:id',
+        create: 'POST /api/turfs (Owner)',
+        update: 'PUT /api/turfs/:id (Owner/Admin)',
+        myTurfs: 'GET /api/turfs/owner/my-turfs (Owner)',
+      },
     },
   })
 })
 
 // Authentication Routes
 app.use('/api/auth', authRoutes)
+
+// Turf Listing Routes
+app.use('/api/turfs', turfRoutes)
+
 
 
 // Server Health Check endpoint

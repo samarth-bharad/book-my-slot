@@ -111,3 +111,58 @@ export function authorizeRoles(...allowedRoles) {
     next()
   }
 }
+
+/**
+ * Middleware: Optional authentication.
+ * If a valid JWT is present, populates req.user. If not, proceeds without error.
+ */
+export async function optionalAuthenticate(req, res, next) {
+  try {
+    const authHeader = req.headers['authorization'] || req.headers['Authorization']
+    if (!authHeader) {
+      req.user = null
+      return next()
+    }
+
+    const parts = authHeader.split(' ')
+    if (parts.length !== 2 || parts[0] !== 'Bearer') {
+      req.user = null
+      return next()
+    }
+
+    const token = parts[1]
+    const secret = process.env.JWT_SECRET
+
+    if (!secret) {
+      req.user = null
+      return next()
+    }
+
+    let decoded
+    try {
+      decoded = jwt.verify(token, secret)
+    } catch {
+      req.user = null
+      return next()
+    }
+
+    const [rows] = await pool.query(
+      `SELECT id, full_name, email, phone, role, is_active 
+       FROM users 
+       WHERE id = ?`,
+      [decoded.id]
+    )
+
+    if (rows.length > 0 && rows[0].is_active) {
+      req.user = rows[0]
+    } else {
+      req.user = null
+    }
+
+    next()
+  } catch {
+    req.user = null
+    next()
+  }
+}
+
