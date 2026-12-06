@@ -99,7 +99,9 @@ export function AuthProvider({ children }) {
     if (!response.ok) {
       const errorMsg = data.message || 'Registration failed. Please check your details.'
       setAuthError(errorMsg)
-      throw new Error(errorMsg)
+      const err = new Error(errorMsg)
+      err.field = data.field
+      throw err
     }
 
     // Auto-login upon registration

@@ -10,7 +10,11 @@
     "install:all": "npm --prefix client install && npm --prefix server install",
     "db:migrate": "npm --prefix server run db:migrate",
     "db:verify": "npm --prefix server run db:verify",
-    "test:auth": "npm --prefix server run test"
+    "admin:create": "npm --prefix server run admin:create",
+    "admin:reset": "npm --prefix server run admin:reset",
+    "test:auth": "npm --prefix server run test:auth",
+    "test:turf": "npm --prefix server run test:turf",
+    "test:admin": "npm --prefix server run test:admin"
   },
   "keywords": [
     "turf-booking",

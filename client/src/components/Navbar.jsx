@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Link, useNavigate, useLocation } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
-import { LogOut, User, Shield, Building, Menu, X, Compass, PlusCircle } from 'lucide-react'
+import { LogOut, User, Shield, Building, Menu, X, Compass, Calendar } from 'lucide-react'
 
 export default function Navbar() {
   const { user, isAuthenticated, logout } = useAuth()
@@ -60,14 +60,9 @@ export default function Navbar() {
           <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-emerald-600 to-emerald-400 flex items-center justify-center font-black text-slate-950 text-lg shadow-md shadow-emerald-500/15 group-hover:scale-105 transition-all">
             B
           </div>
-          <div>
-            <div className="text-base sm:text-lg font-bold tracking-tight text-white flex items-center gap-2">
-              Book My Slot
-            </div>
-            <p className="text-[10px] text-emerald-400 font-mono tracking-wider uppercase font-semibold">
-              PlayMapJS
-            </p>
-          </div>
+          <span className="text-base sm:text-lg font-bold tracking-tight text-white">
+            Book My Slot
+          </span>
         </Link>
 
         {/* Desktop Navigation Links */}
@@ -89,6 +84,45 @@ export default function Navbar() {
           >
             <Compass className="w-3.5 h-3.5" /> Explore Turfs
           </Link>
+
+          {isAuthenticated && user?.role === 'admin' && (
+            <Link
+              to="/admin"
+              className={`text-sm font-semibold transition-colors flex items-center gap-1.5 ${
+                location.pathname.startsWith('/admin')
+                  ? 'text-purple-400'
+                  : 'text-purple-300/80 hover:text-purple-300'
+              }`}
+            >
+              <Shield className="w-3.5 h-3.5 text-purple-400" /> Admin Dashboard
+            </Link>
+          )}
+
+          {isAuthenticated && user?.role === 'owner' && (
+            <Link
+              to="/owner/dashboard"
+              className={`text-sm font-semibold transition-colors flex items-center gap-1.5 ${
+                location.pathname.startsWith('/owner')
+                  ? 'text-teal-400'
+                  : 'text-teal-300/80 hover:text-teal-300'
+              }`}
+            >
+              <Building className="w-3.5 h-3.5 text-teal-400" /> Owner Dashboard
+            </Link>
+          )}
+
+          {isAuthenticated && user?.role === 'customer' && (
+            <Link
+              to="/my-bookings"
+              className={`text-sm font-semibold transition-colors flex items-center gap-1.5 ${
+                location.pathname.startsWith('/my-bookings')
+                  ? 'text-emerald-400'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              <Calendar className="w-3.5 h-3.5 text-emerald-400" /> My Bookings
+            </Link>
+          )}
 
           {!isAuthenticated && (
             <Link
@@ -168,6 +202,36 @@ export default function Navbar() {
           >
             <Compass className="w-3.5 h-3.5" /> Explore Turfs
           </Link>
+
+          {isAuthenticated && user?.role === 'admin' && (
+            <Link
+              to="/admin"
+              onClick={() => setMobileMenuOpen(false)}
+              className="block text-sm font-semibold text-purple-400 hover:text-purple-300 py-1 flex items-center gap-1.5"
+            >
+              <Shield className="w-3.5 h-3.5" /> Admin Dashboard
+            </Link>
+          )}
+
+          {isAuthenticated && user?.role === 'owner' && (
+            <Link
+              to="/owner/dashboard"
+              onClick={() => setMobileMenuOpen(false)}
+              className="block text-sm font-semibold text-teal-400 hover:text-teal-300 py-1 flex items-center gap-1.5"
+            >
+              <Building className="w-3.5 h-3.5" /> Owner Dashboard
+            </Link>
+          )}
+
+          {isAuthenticated && user?.role === 'customer' && (
+            <Link
+              to="/my-bookings"
+              onClick={() => setMobileMenuOpen(false)}
+              className="block text-sm font-semibold text-emerald-400 hover:text-emerald-300 py-1 flex items-center gap-1.5"
+            >
+              <Calendar className="w-3.5 h-3.5" /> My Bookings
+            </Link>
+          )}
 
           {!isAuthenticated && (
             <Link

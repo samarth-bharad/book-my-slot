@@ -27,12 +27,13 @@ async function runTest(testName, fn) {
 
 async function request(endpoint, options = {}) {
   const url = `${BASE_URL}${endpoint}`
+  const { headers, ...restOptions } = options
   const response = await fetch(url, {
+    ...restOptions,
     headers: {
       'Content-Type': 'application/json',
-      ...options.headers,
+      ...headers,
     },
-    ...options,
   })
 
   let body = null
@@ -51,6 +52,7 @@ async function runTurfTestSuite() {
   console.log('======================================================\n')
 
   const uniqueId = Date.now()
+  const phoneSuffix = String(uniqueId).slice(-8)
   const customerEmail = `turf_cust_${uniqueId}@example.com`
   const ownerEmail = `turf_own_${uniqueId}@example.com`
   const otherOwnerEmail = `other_own_${uniqueId}@example.com`
@@ -66,7 +68,7 @@ async function runTurfTestSuite() {
     body: JSON.stringify({
       full_name: 'Test Customer',
       email: customerEmail,
-      phone: '9876543210',
+      phone: `98${phoneSuffix}`,
       password: 'password123',
       role: 'customer',
     }),
@@ -80,7 +82,7 @@ async function runTurfTestSuite() {
     body: JSON.stringify({
       full_name: 'Turf Owner 1',
       email: ownerEmail,
-      phone: '9123456780',
+      phone: `97${phoneSuffix}`,
       password: 'password123',
       role: 'owner',
       business_name: 'KickOff Sports Arena',
@@ -96,7 +98,7 @@ async function runTurfTestSuite() {
     body: JSON.stringify({
       full_name: 'Turf Owner 2',
       email: otherOwnerEmail,
-      phone: '9123456789',
+      phone: `96${phoneSuffix}`,
       password: 'password123',
       role: 'owner',
       business_name: 'Velocity Arena',
@@ -104,6 +106,12 @@ async function runTurfTestSuite() {
   })
   otherOwnerToken = otherOwnRes.body.token
   createdUserIds.push(otherOwnRes.body.user.id)
+
+  // Approve Owner 1 so they can create turfs in tests
+  await pool.query(
+    'UPDATE turf_owners SET approval_status = "approved" WHERE user_id = ?',
+    [ownRes.body.user.id]
+  )
 
   // TEST 1: Public listing endpoint responds
   await runTest('1. Public GET /api/turfs returns success status', async () => {

@@ -237,6 +237,13 @@ export async function createTurf(req, res) {
       })
     }
 
+    if (owners[0].approval_status !== 'approved') {
+      return res.status(403).json({
+        status: 'error',
+        message: 'Your turf owner account is pending approval by administrator.',
+      })
+    }
+
     const ownerId = owners[0].id
 
     // 2. Validate Inputs
@@ -359,11 +366,19 @@ export async function createTurf(req, res) {
 
     // 4. Insert Images if provided
     if (Array.isArray(images) && images.length > 0) {
+      const hasExplicitCover = images.some((img) => img && img.is_cover)
       for (let i = 0; i < images.length; i++) {
         const img = images[i]
-        const imgUrl = typeof img === 'string' ? img.trim() : img.url ? img.url.trim() : ''
+        const imgUrl =
+          typeof img === 'string'
+            ? img.trim()
+            : img?.url
+            ? img.url.trim()
+            : img?.image_url
+            ? img.image_url.trim()
+            : ''
         if (imgUrl) {
-          const isCover = i === 0 || Boolean(img.is_cover)
+          const isCover = hasExplicitCover ? Boolean(img.is_cover) : i === 0
           await connection.query(
             `INSERT INTO turf_images (turf_id, image_url, caption, is_cover, display_order)
              VALUES (?, ?, ?, ?, ?)`,
@@ -459,9 +474,11 @@ export async function updateTurf(req, res) {
       price_per_hour,
       opening_time,
       closing_time,
+      slot_duration_minutes,
       amenities,
       rules,
       is_active,
+      images,
     } = req.body
 
     const updatedName = name ? name.trim() : currentTurf.name
@@ -475,7 +492,12 @@ export async function updateTurf(req, res) {
     const updatedPrice = price_per_hour !== undefined ? Number(price_per_hour) : currentTurf.price_per_hour
     const updatedOpen = opening_time ? opening_time.trim() : currentTurf.opening_time
     const updatedClose = closing_time ? closing_time.trim() : currentTurf.closing_time
+    const updatedSlotDuration = slot_duration_minutes !== undefined ? Number(slot_duration_minutes) : currentTurf.slot_duration_minutes
     const updatedActive = is_active !== undefined ? Boolean(is_active) : currentTurf.is_active
+
+    // When edited by owner, require administrator review again
+    const newApprovalStatus = isOwner ? 'pending' : currentTurf.approval_status
+    const newRejectionReason = isOwner ? null : currentTurf.rejection_reason
 
     let sportsStr = currentTurf.sports_supported
     if (Array.isArray(sports_supported)) {
@@ -491,7 +513,9 @@ export async function updateTurf(req, res) {
       amenitiesStr = amenities.trim()
     }
 
-    // 4. Update Turf
+    // 4. Update Turf inside transaction
+    await connection.beginTransaction()
+
     await connection.query(
       `UPDATE turfs SET
          name = ?,
@@ -506,8 +530,11 @@ export async function updateTurf(req, res) {
          price_per_hour = ?,
          opening_time = ?,
          closing_time = ?,
+         slot_duration_minutes = ?,
          amenities = ?,
          rules = ?,
+         approval_status = ?,
+         rejection_reason = ?,
          is_active = ?,
          updated_at = NOW()
        WHERE id = ?`,
@@ -524,22 +551,55 @@ export async function updateTurf(req, res) {
         updatedPrice,
         updatedOpen,
         updatedClose,
+        updatedSlotDuration,
         amenitiesStr,
         rules !== undefined ? rules : currentTurf.rules,
+        newApprovalStatus,
+        newRejectionReason,
         updatedActive,
         turfId,
       ]
     )
 
+    // 5. Sync images if provided
+    if (Array.isArray(images)) {
+      await connection.query('DELETE FROM turf_images WHERE turf_id = ?', [turfId])
+      const hasExplicitCover = images.some((img) => img && img.is_cover)
+      for (let i = 0; i < images.length; i++) {
+        const img = images[i]
+        const imgUrl =
+          typeof img === 'string'
+            ? img.trim()
+            : img?.url
+            ? img.url.trim()
+            : img?.image_url
+            ? img.image_url.trim()
+            : ''
+        if (imgUrl) {
+          const isCover = hasExplicitCover ? Boolean(img.is_cover) : i === 0
+          await connection.query(
+            `INSERT INTO turf_images (turf_id, image_url, caption, is_cover, display_order)
+             VALUES (?, ?, ?, ?, ?)`,
+            [turfId, imgUrl, img.caption || null, isCover, i]
+          )
+        }
+      }
+    }
+
+    await connection.commit()
+
     return res.status(200).json({
       status: 'success',
-      message: 'Turf listing updated successfully.',
+      message: isOwner
+        ? 'Turf listing updated successfully and submitted for administrator review.'
+        : 'Turf listing updated successfully.',
       turf: {
         id: turfId,
         name: updatedName,
         city: updatedCity,
         sports_supported: sportsStr,
         price_per_hour: updatedPrice,
+        approval_status: newApprovalStatus,
         is_active: updatedActive,
       },
     })
@@ -605,4 +665,209 @@ export async function getMyTurfs(req, res) {
       message: 'Failed to retrieve owner turfs.',
     })
   }
+}
+
+/**
+ * GET /api/turfs/owner/dashboard
+ * Protected (Turf Owner): Fetch owner profile, stats and metrics.
+ */
+export async function getOwnerDashboard(req, res) {
+  try {
+    const userId = req.user.id
+
+    // Check turf owner record
+    const [owners] = await pool.query(
+      `SELECT o.id, o.user_id, o.business_name, o.business_address, o.approval_status,
+              u.full_name, u.email, u.phone, u.created_at
+       FROM turf_owners o
+       JOIN users u ON o.user_id = u.id
+       WHERE o.user_id = ?`,
+      [userId]
+    )
+
+    if (owners.length === 0) {
+      return res.status(403).json({
+        status: 'error',
+        message: 'No turf owner profile found. Please register as a turf owner.',
+      })
+    }
+
+    const owner = owners[0]
+
+    if (owner.approval_status !== 'approved') {
+      return res.status(403).json({
+        status: 'error',
+        code: 'OWNER_NOT_APPROVED',
+        approval_status: owner.approval_status,
+        message: 'Your turf owner account is pending approval by administrator.',
+        owner: {
+          id: owner.id,
+          business_name: owner.business_name,
+          approval_status: owner.approval_status,
+        },
+      })
+    }
+
+    // Owner is approved: Calculate turf stats
+    const [turfStats] = await pool.query(
+      `SELECT
+         COUNT(*) as total_turfs,
+         SUM(CASE WHEN approval_status = 'approved' THEN 1 ELSE 0 END) as approved_turfs,
+         SUM(CASE WHEN approval_status = 'pending' THEN 1 ELSE 0 END) as pending_turfs,
+         SUM(CASE WHEN approval_status = 'rejected' THEN 1 ELSE 0 END) as rejected_turfs,
+         SUM(CASE WHEN is_active = 1 THEN 1 ELSE 0 END) as active_turfs
+       FROM turfs
+       WHERE owner_id = ?`,
+      [owner.id]
+    )
+
+    // Calculate booking stats
+    let totalBookings = 0
+    try {
+      const [bookingStats] = await pool.query(
+        `SELECT COUNT(*) as total_bookings
+         FROM bookings b
+         JOIN turfs t ON b.turf_id = t.id
+         WHERE t.owner_id = ?`,
+        [owner.id]
+      )
+      totalBookings = bookingStats[0]?.total_bookings || 0
+    } catch {
+      totalBookings = 0
+    }
+
+    // Recent turfs
+    const [recentTurfs] = await pool.query(
+      `SELECT t.*,
+         (SELECT image_url FROM turf_images WHERE turf_id = t.id ORDER BY is_cover DESC, display_order ASC, id ASC LIMIT 1) as cover_image
+       FROM turfs t
+       WHERE t.owner_id = ?
+       ORDER BY t.created_at DESC
+       LIMIT 5`,
+      [owner.id]
+    )
+
+    return res.status(200).json({
+      status: 'success',
+      owner: {
+        id: owner.id,
+        business_name: owner.business_name,
+        business_address: owner.business_address,
+        approval_status: owner.approval_status,
+        full_name: owner.full_name,
+        email: owner.email,
+        phone: owner.phone,
+      },
+      stats: {
+        totalTurfs: Number(turfStats[0]?.total_turfs || 0),
+        approvedTurfs: Number(turfStats[0]?.approved_turfs || 0),
+        pendingTurfs: Number(turfStats[0]?.pending_turfs || 0),
+        rejectedTurfs: Number(turfStats[0]?.rejected_turfs || 0),
+        activeTurfs: Number(turfStats[0]?.active_turfs || 0),
+        totalBookings: Number(totalBookings || 0),
+      },
+      recentTurfs,
+    })
+  } catch (error) {
+    console.error('[getOwnerDashboard error]:', error)
+    return res.status(500).json({
+      status: 'error',
+      message: 'Failed to retrieve owner dashboard statistics.',
+    })
+  }
+}
+
+/**
+ * PATCH /api/turfs/:id/toggle-active
+ * Protected (Turf Owner / Admin): Toggles a turf's is_active status.
+ */
+export async function toggleTurfActive(req, res) {
+  try {
+    const turfId = Number(req.params.id)
+    if (!turfId || isNaN(turfId)) {
+      return res.status(400).json({
+        status: 'error',
+        message: 'Invalid turf ID.',
+      })
+    }
+
+    // Check turf and ownership
+    const [turfs] = await pool.query(
+      `SELECT t.id, t.name, t.is_active, t.approval_status, o.user_id as owner_user_id
+       FROM turfs t
+       JOIN turf_owners o ON t.owner_id = o.id
+       WHERE t.id = ?`,
+      [turfId]
+    )
+
+    if (turfs.length === 0) {
+      return res.status(404).json({
+        status: 'error',
+        message: 'Turf not found.',
+      })
+    }
+
+    const turf = turfs[0]
+    const isOwner = req.user.id === turf.owner_user_id
+    const isAdmin = req.user.role === 'admin'
+
+    if (!isOwner && !isAdmin) {
+      return res.status(403).json({
+        status: 'error',
+        message: 'Unauthorized. You can only toggle status of your own turfs.',
+      })
+    }
+
+    const newActiveState = !Boolean(turf.is_active)
+
+    await pool.query(
+      'UPDATE turfs SET is_active = ?, updated_at = NOW() WHERE id = ?',
+      [newActiveState, turfId]
+    )
+
+    return res.status(200).json({
+      status: 'success',
+      message: `Turf "${turf.name}" has been ${newActiveState ? 'activated' : 'deactivated'}.`,
+      turf: {
+        id: turf.id,
+        name: turf.name,
+        is_active: newActiveState,
+        approval_status: turf.approval_status,
+      },
+    })
+  } catch (error) {
+    console.error('[toggleTurfActive error]:', error)
+    return res.status(500).json({
+      status: 'error',
+      message: 'Failed to toggle turf active status.',
+    })
+  }
+}
+
+/**
+ * POST /api/turfs/upload-images
+ * Protected (Turf Owner / Admin): Handles multipart image uploads.
+ */
+export function uploadTurfImages(req, res) {
+  if (!req.files || req.files.length === 0) {
+    return res.status(400).json({
+      status: 'error',
+      message: 'No image files uploaded.',
+    })
+  }
+
+  const files = req.files.map((f, idx) => ({
+    url: `/uploads/turfs/${f.filename}`,
+    filename: f.filename,
+    original_name: f.originalname,
+    size: f.size,
+    mimetype: f.mimetype,
+    is_cover: idx === 0,
+  }))
+
+  return res.status(200).json({
+    status: 'success',
+    message: `${files.length} image(s) uploaded successfully.`,
+    files,
+  })
 }

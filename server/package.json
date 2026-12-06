@@ -9,7 +9,14 @@
     "dev": "node --watch server.js",
     "db:migrate": "node database/migrate.js",
     "db:verify": "node database/verify.js",
-    "test": "node tests/auth.test.js"
+    "admin:create": "node scripts/createAdmin.js",
+    "admin:reset": "node scripts/resetAdminPassword.js",
+    "test": "node tests/auth.test.js",
+    "test:auth": "node tests/auth.test.js",
+    "test:turf": "node tests/turf.test.js",
+    "test:admin": "node tests/admin.test.js",
+    "test:owner": "node tests/owner.test.js",
+    "test:booking": "node tests/booking.test.js"
   },
   "keywords": [
     "express",
@@ -25,6 +32,7 @@
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
     "jsonwebtoken": "^9.0.3",
+    "multer": "^2.5.0",
     "mysql2": "^3.12.0"
   }
 }

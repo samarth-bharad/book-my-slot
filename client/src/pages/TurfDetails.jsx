@@ -1,6 +1,17 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { useParams, Link, useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
+import {
+  Calendar,
+  Clock,
+  CheckCircle2,
+  AlertCircle,
+  Loader2,
+  Sparkles,
+  MapPin,
+  ArrowRight,
+  ShieldAlert,
+} from 'lucide-react'
 
 const SPORT_ICONS = {
   Football: '⚽', Cricket: '🏏', Basketball: '🏀',
@@ -161,6 +172,102 @@ export default function TurfDetails() {
   const [turf, setTurf] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
+
+  // Booking states
+  const getTodayString = () => {
+    const d = new Date()
+    const y = d.getFullYear()
+    const m = String(d.getMonth() + 1).padStart(2, '0')
+    const day = String(d.getDate()).padStart(2, '0')
+    return `${y}-${m}-${day}`
+  }
+
+  const todayStr = getTodayString()
+  const [selectedDate, setSelectedDate] = useState(todayStr)
+  const [slots, setSlots] = useState([])
+  const [loadingSlots, setLoadingSlots] = useState(false)
+  const [slotsError, setSlotsError] = useState(null)
+  const [selectedSlot, setSelectedSlot] = useState(null)
+  const [isBooking, setIsBooking] = useState(false)
+  const [bookingError, setBookingError] = useState(null)
+  const [bookedSuccess, setBookedSuccess] = useState(null)
+
+  const fetchSlots = useCallback(async (date) => {
+    if (!id || !date) return
+    setLoadingSlots(true)
+    setSlotsError(null)
+    setSelectedSlot(null)
+    setBookingError(null)
+    try {
+      const res = await fetch(`/api/turfs/${id}/slots?date=${date}`)
+      const json = await res.json()
+      if (!res.ok) {
+        throw new Error(json.message || 'Failed to load slots.')
+      }
+      setSlots(json.slots || [])
+    } catch (err) {
+      setSlotsError(err.message || 'Unable to fetch time slots.')
+      setSlots([])
+    } finally {
+      setLoadingSlots(false)
+    }
+  }, [id])
+
+  useEffect(() => {
+    if (turf && turf.approval_status === 'approved') {
+      fetchSlots(selectedDate)
+    }
+  }, [fetchSlots, selectedDate, turf])
+
+  const handleBookSlot = async () => {
+    if (!selectedSlot) return
+    if (!user) {
+      navigate(`/login?redirect=/turfs/${id}`)
+      return
+    }
+    if (user.role !== 'customer') {
+      setBookingError('Only customer accounts can book slots. Please sign in as a customer.')
+      return
+    }
+
+    setIsBooking(true)
+    setBookingError(null)
+
+    try {
+      const token = localStorage.getItem('token')
+      const res = await fetch('/api/bookings', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          turf_id: Number(id),
+          date: selectedDate,
+          start_time: selectedSlot.start_time,
+        }),
+      })
+
+      const json = await res.json()
+
+      if (res.status === 409) {
+        setBookingError('This time slot was just booked by another customer. Please choose another slot.')
+        fetchSlots(selectedDate)
+        return
+      }
+
+      if (!res.ok) {
+        throw new Error(json.message || 'Failed to complete booking.')
+      }
+
+      setBookedSuccess(json.booking)
+      fetchSlots(selectedDate)
+    } catch (err) {
+      setBookingError(err.message || 'Something went wrong while booking.')
+    } finally {
+      setIsBooking(false)
+    }
+  }
 
   useEffect(() => {
     async function fetchTurf() {
@@ -353,45 +460,233 @@ export default function TurfDetails() {
 
         {/* Right: Sidebar */}
         <div className="space-y-5">
-          {/* Booking CTA */}
-          <div className="bg-[#0f1724] border border-emerald-500/20 rounded-2xl p-5 sticky top-24">
-            <div className="text-center mb-5">
+          {/* Booking CTA / Slot Reservation System */}
+          <div className="bg-[#0f1724] border border-emerald-500/20 rounded-2xl p-5 sticky top-24 space-y-5">
+            <div className="text-center pb-4 border-b border-slate-800/60">
               <div className="text-3xl font-extrabold text-emerald-400 mb-1">
                 ₹{Number(turf.price_per_hour).toLocaleString('en-IN')}
               </div>
-              <div className="text-xs text-slate-500">per hour · {turf.slot_duration_minutes || 60}-min slots</div>
+              <div className="text-xs text-slate-500">
+                per hour · {turf.slot_duration_minutes || 60}-min slots
+              </div>
             </div>
 
             {turf.approval_status === 'approved' ? (
-              user ? (
-                <button
-                  id="book-now-btn"
-                  className="w-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold py-3 rounded-xl text-sm transition-all hover:shadow-[0_0_20px_rgba(16,185,129,0.35)] active:scale-95"
-                  onClick={() => alert('Booking system coming soon! 🚀')}
-                >
-                  Book a Slot →
-                </button>
-              ) : (
-                <Link
-                  id="login-to-book-btn"
-                  to={`/login?redirect=/turfs/${turf.id}`}
-                  className="block w-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold py-3 rounded-xl text-sm transition-colors text-center"
-                >
-                  Login to Book →
-                </Link>
-              )
+              <div className="space-y-4">
+                {/* 1. Date Selection */}
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-1.5 flex items-center gap-1.5">
+                    <Calendar className="w-3.5 h-3.5 text-emerald-400" />
+                    <span>Select Booking Date</span>
+                  </label>
+                  <input
+                    type="date"
+                    id="booking-date-picker"
+                    min={todayStr}
+                    value={selectedDate}
+                    onChange={(e) => setSelectedDate(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-white text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 cursor-pointer"
+                  />
+                </div>
+
+                {/* 2. Slot Selection */}
+                <div>
+                  <div className="flex items-center justify-between mb-2">
+                    <label className="text-xs font-semibold text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
+                      <Clock className="w-3.5 h-3.5 text-emerald-400" />
+                      <span>Available Time Slots</span>
+                    </label>
+                    <span className="text-[11px] text-slate-400">
+                      {slots.filter((s) => s.is_available).length} available
+                    </span>
+                  </div>
+
+                  {loadingSlots ? (
+                    <div className="grid grid-cols-2 gap-2">
+                      {[1, 2, 3, 4].map((i) => (
+                        <div
+                          key={i}
+                          className="h-11 rounded-xl bg-slate-900/80 animate-pulse border border-slate-800"
+                        ></div>
+                      ))}
+                    </div>
+                  ) : slotsError ? (
+                    <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/20 text-xs text-red-300 flex items-center justify-between">
+                      <span>{slotsError}</span>
+                      <button
+                        onClick={() => fetchSlots(selectedDate)}
+                        className="underline hover:text-white"
+                      >
+                        Retry
+                      </button>
+                    </div>
+                  ) : slots.length === 0 ? (
+                    <div className="p-4 rounded-xl bg-slate-900/60 border border-slate-800 text-center text-xs text-slate-400">
+                      No slots available for the selected date.
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-2 gap-2 max-h-56 overflow-y-auto pr-1">
+                      {slots.map((slot, idx) => {
+                        const isSelected =
+                          selectedSlot?.start_time === slot.start_time
+
+                        if (!slot.is_available) {
+                          return (
+                            <div
+                              key={idx}
+                              className="px-2.5 py-2 rounded-xl bg-slate-950/60 border border-slate-850 text-slate-600 text-xs flex flex-col justify-center items-center cursor-not-allowed select-none opacity-60"
+                              title={
+                                slot.status === 'booked'
+                                  ? 'Already booked'
+                                  : slot.status === 'past'
+                                  ? 'Time slot has passed'
+                                  : 'Slot temporarily on hold'
+                              }
+                            >
+                              <span className="line-through text-[11px]">
+                                {slot.start_time_formatted}
+                              </span>
+                              <span className="text-[9px] font-bold uppercase tracking-wider text-slate-500">
+                                {slot.status === 'booked'
+                                  ? 'Booked'
+                                  : slot.status === 'past'
+                                  ? 'Past'
+                                  : 'On Hold'}
+                              </span>
+                            </div>
+                          )
+                        }
+
+                        return (
+                          <button
+                            key={idx}
+                            type="button"
+                            onClick={() => setSelectedSlot(slot)}
+                            className={`px-2.5 py-2 rounded-xl text-xs font-semibold flex flex-col justify-center items-center transition-all cursor-pointer border ${
+                              isSelected
+                                ? 'bg-emerald-500 text-slate-950 border-emerald-400 shadow-md shadow-emerald-500/25 scale-[1.02]'
+                                : 'bg-slate-900 border-slate-800 text-slate-200 hover:border-emerald-500/40 hover:text-white'
+                            }`}
+                          >
+                            <span className="text-xs">
+                              {slot.start_time_formatted}
+                            </span>
+                            <span
+                              className={`text-[10px] ${
+                                isSelected ? 'text-slate-900' : 'text-slate-400'
+                              }`}
+                            >
+                              to {slot.end_time_formatted}
+                            </span>
+                          </button>
+                        )
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {/* 3. Booking Calculation Summary */}
+                {selectedSlot && (
+                  <div className="p-3.5 rounded-xl bg-slate-900/90 border border-slate-800 space-y-2">
+                    <div className="flex items-center justify-between text-xs text-slate-400">
+                      <span>Selected Slot</span>
+                      <span className="text-slate-200 font-medium">
+                        {selectedSlot.start_time_formatted} –{' '}
+                        {selectedSlot.end_time_formatted}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between text-xs text-slate-400">
+                      <span>Slot Duration</span>
+                      <span className="text-slate-200 font-medium">
+                        {selectedSlot.duration_minutes} Minutes
+                      </span>
+                    </div>
+                    <div className="pt-2 border-t border-slate-800 flex items-center justify-between">
+                      <span className="text-xs font-bold text-slate-300">
+                        Total Amount
+                      </span>
+                      <span className="text-base font-extrabold text-emerald-400">
+                        ₹{selectedSlot.price}
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                {/* Booking Error Notice */}
+                {bookingError && (
+                  <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/25 text-xs text-red-300 flex items-start gap-2">
+                    <AlertCircle className="w-4 h-4 text-red-400 flex-shrink-0 mt-0.5" />
+                    <span>{bookingError}</span>
+                  </div>
+                )}
+
+                {/* 4. Action Button */}
+                {!user ? (
+                  <Link
+                    id="login-to-book-btn"
+                    to={`/login?redirect=/turfs/${turf.id}`}
+                    className="block w-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold py-3 rounded-xl text-sm transition-all text-center shadow-md shadow-emerald-500/20"
+                  >
+                    Login to Book →
+                  </Link>
+                ) : user.role !== 'customer' ? (
+                  <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/20 text-xs text-amber-300 text-center flex items-center justify-center gap-1.5">
+                    <ShieldAlert className="w-4 h-4" />
+                    <span>Customer account required to book slots</span>
+                  </div>
+                ) : (
+                  <button
+                    id="book-now-btn"
+                    onClick={handleBookSlot}
+                    disabled={!selectedSlot || isBooking}
+                    className={`w-full font-bold py-3 rounded-xl text-sm transition-all flex items-center justify-center gap-2 cursor-pointer ${
+                      !selectedSlot || isBooking
+                        ? 'bg-slate-800 text-slate-500 cursor-not-allowed border border-slate-700/50'
+                        : 'bg-emerald-500 hover:bg-emerald-400 text-slate-950 shadow-[0_0_20px_rgba(16,185,129,0.35)] active:scale-95'
+                    }`}
+                  >
+                    {isBooking ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>Securing Slot...</span>
+                      </>
+                    ) : selectedSlot ? (
+                      <>
+                        <span>Confirm & Book Now</span>
+                        <ArrowRight className="w-4 h-4" />
+                      </>
+                    ) : (
+                      <span>Select a Slot to Book</span>
+                    )}
+                  </button>
+                )}
+              </div>
             ) : (
               <div className="bg-amber-500/10 border border-amber-500/30 text-amber-400 rounded-xl py-3 text-center text-sm">
-                ⏳ Awaiting Approval
+                ⏳ Awaiting Administrator Approval
               </div>
             )}
 
             {/* Info rows */}
             <div className="mt-4 pt-4 border-t border-slate-800/60">
-              <InfoRow icon="🕐" label="Hours" value={`${turf.opening_time?.slice(0, 5) || '—'} – ${turf.closing_time?.slice(0, 5) || '—'}`} />
-              <InfoRow icon="⏱️" label="Slot Duration" value={`${turf.slot_duration_minutes || 60} minutes`} />
+              <InfoRow
+                icon="🕐"
+                label="Hours"
+                value={`${turf.opening_time?.slice(0, 5) || '—'} – ${
+                  turf.closing_time?.slice(0, 5) || '—'
+                }`}
+              />
+              <InfoRow
+                icon="⏱️"
+                label="Slot Duration"
+                value={`${turf.slot_duration_minutes || 60} minutes`}
+              />
               {turf.owner?.contact_name && (
-                <InfoRow icon="👤" label="Contact" value={turf.owner.contact_name} />
+                <InfoRow
+                  icon="👤"
+                  label="Contact"
+                  value={turf.owner.contact_name}
+                />
               )}
               {turf.owner?.phone && (
                 <InfoRow icon="📞" label="Phone" value={turf.owner.phone} />
@@ -403,7 +698,7 @@ export default function TurfDetails() {
               <div className="mt-4 pt-4 border-t border-slate-800/60">
                 <p className="text-xs text-slate-500 mb-2">Owner actions</p>
                 <button
-                  className="w-full text-sm border border-slate-700/60 text-slate-400 hover:text-slate-200 hover:border-slate-500 py-2 rounded-xl transition-colors"
+                  className="w-full text-sm border border-slate-700/60 text-slate-400 hover:text-slate-200 hover:border-slate-500 py-2 rounded-xl transition-colors cursor-pointer"
                   onClick={() => navigate(`/owner/turfs/${turf.id}/edit`)}
                 >
                   ✏️ Edit This Turf
@@ -416,6 +711,80 @@ export default function TurfDetails() {
           <MapPlaceholder turf={turf} />
         </div>
       </div>
+
+      {/* Booking Success Modal */}
+      {bookedSuccess && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-fade-in">
+          <div className="bg-[#0f1724] border border-emerald-500/30 rounded-2xl max-w-md w-full p-6 text-center shadow-2xl relative space-y-4">
+            <div className="w-14 h-14 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center mx-auto text-emerald-400">
+              <Sparkles className="w-7 h-7" />
+            </div>
+
+            <div>
+              <h3 className="text-xl font-extrabold text-white">
+                Booking Reserved!
+              </h3>
+              <p className="text-xs text-slate-400 mt-1">
+                Your reservation at{' '}
+                <span className="text-emerald-400 font-semibold">
+                  {bookedSuccess.turf_name}
+                </span>{' '}
+                is confirmed.
+              </p>
+            </div>
+
+            <div className="p-4 rounded-xl bg-slate-950/70 border border-slate-800 text-left space-y-2 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="text-slate-400">Booking Code:</span>
+                <span className="font-mono font-bold text-white bg-slate-800 px-2 py-0.5 rounded">
+                  {bookedSuccess.booking_code}
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-400">Date:</span>
+                <span className="font-semibold text-slate-200">
+                  {bookedSuccess.booking_date}
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-400">Time:</span>
+                <span className="font-semibold text-slate-200">
+                  {bookedSuccess.start_time_formatted} –{' '}
+                  {bookedSuccess.end_time_formatted}
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-400">Total Amount:</span>
+                <span className="font-extrabold text-emerald-400">
+                  ₹{bookedSuccess.total_amount}
+                </span>
+              </div>
+              <div className="flex items-center justify-between pt-1 border-t border-slate-800">
+                <span className="text-slate-400">Initial Status:</span>
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-300 border border-amber-500/25 uppercase">
+                  Pending Payment
+                </span>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => setBookedSuccess(null)}
+                className="flex-1 py-2.5 rounded-xl border border-slate-800 text-slate-300 hover:text-white bg-slate-900 text-xs font-semibold cursor-pointer"
+              >
+                Close
+              </button>
+              <Link
+                to="/my-bookings"
+                className="flex-1 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold transition-all shadow-md shadow-emerald-500/20 text-center"
+              >
+                View My Bookings →
+              </Link>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

@@ -2,8 +2,20 @@ import bcrypt from 'bcryptjs'
 import jwt from 'jsonwebtoken'
 import pool from '../config/db.js'
 
-const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
-const PHONE_REGEX = /^[0-9+\s\-()]{7,20}$/
+const EMAIL_REGEX = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/
+const INDIAN_PHONE_REGEX = /^(?:\+91[\s-]?|91[\s-]?|0)?([6-9]\d{9})$/
+
+/**
+ * Normalizes and validates a 10-digit Indian mobile number.
+ * Accepts numbers starting with 6, 7, 8, or 9 with optional +91, 91, or 0 prefix.
+ * Returns the 10-digit normalized string, or null if invalid.
+ */
+function normalizeIndianPhone(phoneInput) {
+  if (!phoneInput || typeof phoneInput !== 'string') return null
+  const cleaned = phoneInput.trim().replace(/[\s-]/g, '')
+  const match = cleaned.match(INDIAN_PHONE_REGEX)
+  return match ? match[1] : null
+}
 
 /**
  * Generate a signed JWT token
@@ -47,6 +59,7 @@ export async function register(req, res) {
     if (!full_name || full_name.length < 2 || full_name.length > 100) {
       return res.status(400).json({
         status: 'error',
+        field: 'full_name',
         message: 'Full name is required and must be between 2 and 100 characters.',
       })
     }
@@ -54,20 +67,27 @@ export async function register(req, res) {
     if (!email || !EMAIL_REGEX.test(email) || email.length > 150) {
       return res.status(400).json({
         status: 'error',
-        message: 'A valid email address is required (maximum 150 characters).',
+        field: 'email',
+        message: 'A valid email address is required (e.g. user@example.com).',
       })
     }
 
-    if (phone && !PHONE_REGEX.test(phone)) {
-      return res.status(400).json({
-        status: 'error',
-        message: 'Please provide a valid phone number (7 to 20 digits).',
-      })
+    let normalizedPhone = null
+    if (phone) {
+      normalizedPhone = normalizeIndianPhone(phone)
+      if (!normalizedPhone) {
+        return res.status(400).json({
+          status: 'error',
+          field: 'phone',
+          message: 'Please provide a valid 10-digit Indian mobile number (e.g. 9876543210 or +91 9876543210).',
+        })
+      }
     }
 
     if (!password || password.length < 6 || password.length > 72) {
       return res.status(400).json({
         status: 'error',
+        field: 'password',
         message: 'Password must be between 6 and 72 characters.',
       })
     }
@@ -88,29 +108,46 @@ export async function register(req, res) {
     }
 
     // 4. Check for Duplicate Email
-    const [existing] = await connection.query(
+    const [existingEmail] = await connection.query(
       'SELECT id FROM users WHERE email = ?',
       [email]
     )
 
-    if (existing.length > 0) {
+    if (existingEmail.length > 0) {
       return res.status(409).json({
         status: 'error',
+        field: 'email',
         message: 'An account with this email address already exists.',
       })
     }
 
-    // 5. Hash Password with bcrypt
+    // 5. Check for Duplicate Phone (if provided)
+    if (normalizedPhone) {
+      const [existingPhone] = await connection.query(
+        'SELECT id FROM users WHERE phone = ? OR phone = ? OR phone = ?',
+        [normalizedPhone, `+91${normalizedPhone}`, `+91 ${normalizedPhone}`]
+      )
+
+      if (existingPhone.length > 0) {
+        return res.status(409).json({
+          status: 'error',
+          field: 'phone',
+          message: 'An account with this mobile number already exists.',
+        })
+      }
+    }
+
+    // 6. Hash Password with bcrypt
     const salt = await bcrypt.genSalt(10)
     const password_hash = await bcrypt.hash(password, salt)
 
-    // 6. Execute atomic insertion with transaction
+    // 7. Execute atomic insertion with transaction
     await connection.beginTransaction()
 
     const [userResult] = await connection.query(
       `INSERT INTO users (full_name, email, phone, password_hash, role)
        VALUES (?, ?, ?, ?, ?)`,
-      [full_name, email, phone, password_hash, role]
+      [full_name, email, normalizedPhone, password_hash, role]
     )
 
     const userId = userResult.insertId
@@ -155,7 +192,7 @@ export async function register(req, res) {
         id: userId,
         full_name,
         email,
-        phone,
+        phone: normalizedPhone,
         role,
         is_active: true,
         owner: ownerDetails,

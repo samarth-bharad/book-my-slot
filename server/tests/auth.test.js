@@ -145,6 +145,72 @@ async function startTestSuite() {
     assert(resBadEmail.status === 400, `Expected 400 for invalid email, got ${resBadEmail.status}`)
   })
 
+  // TEST 4b: Indian Mobile Number Format Validation
+  await runTest('4b. Reject invalid Indian mobile numbers (e.g. invalid prefix, wrong length)', async () => {
+    // Non-Indian mobile starting digit
+    const resBadPrefix = await request('/register', {
+      method: 'POST',
+      body: JSON.stringify({
+        full_name: 'Invalid Phone User',
+        email: `bad_phone_${uniqueId}@example.com`,
+        phone: '1234567890',
+        password: 'password123',
+      }),
+    })
+    assert(resBadPrefix.status === 400, `Expected 400 for bad phone prefix, got ${resBadPrefix.status}`)
+    assert(resBadPrefix.body.field === 'phone', 'Expected field to be phone')
+
+    // Invalid length (9 digits)
+    const resShortPhone = await request('/register', {
+      method: 'POST',
+      body: JSON.stringify({
+        full_name: 'Short Phone User',
+        email: `short_phone_${uniqueId}@example.com`,
+        phone: '987654321',
+        password: 'password123',
+      }),
+    })
+    assert(resShortPhone.status === 400, `Expected 400 for short phone, got ${resShortPhone.status}`)
+  })
+
+  // TEST 4c: Duplicate Phone Check
+  await runTest('4c. Reject registration with already existing phone number', async () => {
+    // Try registering with same phone as Test 1 ('9876543210') but with +91 prefix
+    const resDupPhone = await request('/register', {
+      method: 'POST',
+      body: JSON.stringify({
+        full_name: 'Duplicate Phone User',
+        email: `unique_dup_${uniqueId}@example.com`,
+        phone: '+919876543210',
+        password: 'password123',
+      }),
+    })
+
+    assert(resDupPhone.status === 409, `Expected 409 Conflict for duplicate phone, got ${resDupPhone.status}`)
+    assert(resDupPhone.body.field === 'phone', 'Expected error field to be phone')
+    assert(
+      resDupPhone.body.message.includes('already exists'),
+      `Expected duplicate message, got: ${resDupPhone.body.message}`
+    )
+  })
+
+  // TEST 4d: Accept +91 formatted Indian Mobile Number
+  await runTest('4d. Accept registration with +91 prefix and normalize phone', async () => {
+    const resPrefixPhone = await request('/register', {
+      method: 'POST',
+      body: JSON.stringify({
+        full_name: 'Prefix Phone User',
+        email: `prefix_${uniqueId}@example.com`,
+        phone: '+91 9988776655',
+        password: 'password123',
+      }),
+    })
+
+    assert(resPrefixPhone.status === 201, `Expected 201 Created, got ${resPrefixPhone.status}`)
+    assert(resPrefixPhone.body.user.phone === '9988776655', 'Phone must be normalized to 10 digits')
+    createdUserIds.push(resPrefixPhone.body.user.id)
+  })
+
   // TEST 5: Turf Owner Registration
   await runTest('5. Register Turf Owner with business profile', async () => {
     const res = await request('/register', {

@@ -15,12 +15,15 @@ import {
   CheckCircle2,
 } from 'lucide-react'
 
+// Indian mobile: exactly 10 digits starting with 6-9, optionally prefixed with +91, 91, or 0
+const INDIAN_PHONE_REGEX = /^(?:\+91[\s-]?|91[\s-]?|0)?([6-9]\d{9})$/
+const EMAIL_REGEX = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/
+
 export default function Register() {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const { register, isAuthenticated } = useAuth()
 
-  // Default to owner if ?role=owner is passed
   const initialRole = searchParams.get('role') === 'owner' ? 'owner' : 'customer'
   const [role, setRole] = useState(initialRole)
 
@@ -32,6 +35,7 @@ export default function Register() {
     business_name: '',
     business_address: '',
   })
+  const [fieldErrors, setFieldErrors] = useState({})
   const [showPassword, setShowPassword] = useState(false)
   const [loading, setLoading] = useState(false)
   const [errorMessage, setErrorMessage] = useState('')
@@ -43,9 +47,13 @@ export default function Register() {
     }
   }, [isAuthenticated, navigate])
 
+  const clearFieldError = (name) =>
+    setFieldErrors((prev) => { const n = { ...prev }; delete n[name]; return n })
+
   const handleChange = (e) => {
     const { name, value } = e.target
     setFormData((prev) => ({ ...prev, [name]: value }))
+    clearFieldError(name)
     if (errorMessage) setErrorMessage('')
   }
 
@@ -63,34 +71,43 @@ export default function Register() {
 
     const fullName = formData.full_name.trim()
     const email = formData.email.trim().toLowerCase()
-    const phone = formData.phone.trim()
+    const rawPhone = formData.phone.trim()
     const password = formData.password
     const businessName = formData.business_name.trim()
     const businessAddress = formData.business_address.trim()
 
+    const errors = {}
+
     if (!fullName || fullName.length < 2) {
-      setErrorMessage('Full name must be at least 2 characters.')
-      return
+      errors.full_name = 'Full name must be at least 2 characters.'
     }
 
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
-    if (!email || !emailRegex.test(email)) {
-      setErrorMessage('Please enter a valid email address.')
-      return
+    if (!email) {
+      errors.email = 'Email address is required.'
+    } else if (!EMAIL_REGEX.test(email)) {
+      errors.email = 'Please enter a valid email address (e.g. user@example.com).'
     }
 
-    if (!phone || phone.length < 7) {
-      setErrorMessage('Please enter a valid phone number (at least 7 digits).')
-      return
+    // Indian mobile validation: strip spaces/hyphens, check 10 digits starting with 6-9 (optional +91/91/0 prefix)
+    const cleanedPhone = rawPhone.replace(/[\s-]/g, '')
+    const phoneMatch = cleanedPhone.match(INDIAN_PHONE_REGEX)
+    if (!rawPhone) {
+      errors.phone = 'Phone number is required.'
+    } else if (!phoneMatch) {
+      errors.phone = 'Enter a valid 10-digit Indian mobile number (e.g. 9876543210 or +91 9876543210).'
     }
+    const phone = phoneMatch ? phoneMatch[1] : rawPhone
 
     if (!password || password.length < 6) {
-      setErrorMessage('Password must be at least 6 characters.')
-      return
+      errors.password = 'Password must be at least 6 characters.'
     }
 
     if (role === 'owner' && !businessName) {
-      setErrorMessage('Please provide a business or arena name for your turf.')
+      errors.business_name = 'Business / arena name is required for Turf Owner accounts.'
+    }
+
+    if (Object.keys(errors).length > 0) {
+      setFieldErrors(errors)
       return
     }
 
@@ -113,15 +130,32 @@ export default function Register() {
 
       setSuccessMessage(
         role === 'owner'
-          ? 'Turf Owner account registered successfully! Redirecting to dashboard...'
-          : 'Customer account registered successfully! Redirecting...'
+          ? 'Turf Owner account registered! Your listing will be reviewed by an admin.'
+          : 'Customer account created successfully! Redirecting…'
       )
 
       setTimeout(() => {
         navigate('/', { replace: true })
-      }, 800)
+      }, 900)
     } catch (err) {
-      setErrorMessage(err.message || 'Registration failed. Please check your information.')
+      const msg = err.message || ''
+      const lower = msg.toLowerCase()
+      if (
+        err.field === 'email' ||
+        (lower.includes('email') && (lower.includes('already exists') || lower.includes('duplicate')))
+      ) {
+        setFieldErrors({ email: 'An account with this email already exists. Try signing in.' })
+      } else if (
+        err.field === 'phone' ||
+        ((lower.includes('phone') || lower.includes('mobile')) &&
+          (lower.includes('already exists') || lower.includes('duplicate') || lower.includes('valid')))
+      ) {
+        setFieldErrors({ phone: msg || 'An account with this mobile number already exists.' })
+      } else if (err.field) {
+        setFieldErrors({ [err.field]: msg })
+      } else {
+        setErrorMessage(msg || 'Registration failed. Please check your information.')
+      }
     } finally {
       setLoading(false)
     }
@@ -212,13 +246,22 @@ export default function Register() {
                   id="full_name"
                   name="full_name"
                   type="text"
-                  required
+                  autoComplete="name"
                   value={formData.full_name}
                   onChange={handleChange}
                   placeholder="e.g. Rahul Sharma"
-                  className="w-full pl-10 pr-4 py-2.5 bg-[#05080f] border border-slate-800 rounded-xl text-white placeholder-slate-500 text-sm focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 transition-colors"
+                  className={`w-full pl-10 pr-4 py-2.5 bg-[#05080f] border rounded-xl text-white placeholder-slate-500 text-sm focus:outline-none focus:ring-1 transition-colors ${
+                    fieldErrors.full_name
+                      ? 'border-red-500/60 focus:border-red-500 focus:ring-red-500/30'
+                      : 'border-slate-800 focus:border-emerald-500 focus:ring-emerald-500'
+                  }`}
                 />
               </div>
+              {fieldErrors.full_name && (
+                <p className="text-xs text-red-400 flex items-center gap-1 mt-1">
+                  <AlertCircle className="w-3 h-3 flex-shrink-0" />{fieldErrors.full_name}
+                </p>
+              )}
             </div>
 
             {/* Email & Phone Grid */}
@@ -238,13 +281,22 @@ export default function Register() {
                     id="email"
                     name="email"
                     type="email"
-                    required
+                    autoComplete="email"
                     value={formData.email}
                     onChange={handleChange}
                     placeholder="you@example.com"
-                    className="w-full pl-10 pr-4 py-2.5 bg-[#05080f] border border-slate-800 rounded-xl text-white placeholder-slate-500 text-sm focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 transition-colors"
+                    className={`w-full pl-10 pr-4 py-2.5 bg-[#05080f] border rounded-xl text-white placeholder-slate-500 text-sm focus:outline-none focus:ring-1 transition-colors ${
+                      fieldErrors.email
+                        ? 'border-red-500/60 focus:border-red-500 focus:ring-red-500/30'
+                        : 'border-slate-800 focus:border-emerald-500 focus:ring-emerald-500'
+                    }`}
                   />
                 </div>
+                {fieldErrors.email && (
+                  <p className="text-xs text-red-400 flex items-center gap-1 mt-1">
+                    <AlertCircle className="w-3 h-3 flex-shrink-0" />{fieldErrors.email}
+                  </p>
+                )}
               </div>
 
               <div className="space-y-1.5">
@@ -252,7 +304,7 @@ export default function Register() {
                   htmlFor="phone"
                   className="block text-[11px] font-semibold uppercase tracking-wider text-slate-300"
                 >
-                  Phone Number
+                  Mobile Number
                 </label>
                 <div className="relative">
                   <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
@@ -262,13 +314,24 @@ export default function Register() {
                     id="phone"
                     name="phone"
                     type="tel"
-                    required
+                    maxLength={14}
                     value={formData.phone}
                     onChange={handleChange}
                     placeholder="9876543210"
-                    className="w-full pl-10 pr-4 py-2.5 bg-[#05080f] border border-slate-800 rounded-xl text-white placeholder-slate-500 text-sm focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 transition-colors"
+                    className={`w-full pl-10 pr-4 py-2.5 bg-[#05080f] border rounded-xl text-white placeholder-slate-500 text-sm focus:outline-none focus:ring-1 transition-colors ${
+                      fieldErrors.phone
+                        ? 'border-red-500/60 focus:border-red-500 focus:ring-red-500/30'
+                        : 'border-slate-800 focus:border-emerald-500 focus:ring-emerald-500'
+                    }`}
                   />
                 </div>
+                {fieldErrors.phone ? (
+                  <p className="text-xs text-red-400 flex items-center gap-1 mt-1">
+                    <AlertCircle className="w-3 h-3 flex-shrink-0" />{fieldErrors.phone}
+                  </p>
+                ) : (
+                  <p className="text-[11px] text-slate-500 mt-1">10-digit Indian mobile (e.g. 9876543210 or +91 9876543210)</p>
+                )}
               </div>
             </div>
 
@@ -288,11 +351,15 @@ export default function Register() {
                   id="password"
                   name="password"
                   type={showPassword ? 'text' : 'password'}
-                  required
+                  autoComplete="new-password"
                   value={formData.password}
                   onChange={handleChange}
                   placeholder="••••••••"
-                  className="w-full pl-10 pr-10 py-2.5 bg-[#05080f] border border-slate-800 rounded-xl text-white placeholder-slate-500 text-sm focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 transition-colors"
+                  className={`w-full pl-10 pr-10 py-2.5 bg-[#05080f] border rounded-xl text-white placeholder-slate-500 text-sm focus:outline-none focus:ring-1 transition-colors ${
+                    fieldErrors.password
+                      ? 'border-red-500/60 focus:border-red-500 focus:ring-red-500/30'
+                      : 'border-slate-800 focus:border-emerald-500 focus:ring-emerald-500'
+                  }`}
                 />
                 <button
                   type="button"
@@ -303,6 +370,11 @@ export default function Register() {
                   {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
               </div>
+              {fieldErrors.password && (
+                <p className="text-xs text-red-400 flex items-center gap-1 mt-1">
+                  <AlertCircle className="w-3 h-3 flex-shrink-0" />{fieldErrors.password}
+                </p>
+              )}
             </div>
 
             {/* Turf Owner Specific Section */}
@@ -328,13 +400,21 @@ export default function Register() {
                       id="business_name"
                       name="business_name"
                       type="text"
-                      required={role === 'owner'}
                       value={formData.business_name}
                       onChange={handleChange}
                       placeholder="e.g. Apex Football Arena"
-                      className="w-full pl-10 pr-4 py-2.5 bg-[#05080f] border border-slate-800 rounded-xl text-white placeholder-slate-500 text-sm focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 transition-colors"
+                      className={`w-full pl-10 pr-4 py-2.5 bg-[#05080f] border rounded-xl text-white placeholder-slate-500 text-sm focus:outline-none focus:ring-1 transition-colors ${
+                        fieldErrors.business_name
+                          ? 'border-red-500/60 focus:border-red-500 focus:ring-red-500/30'
+                          : 'border-slate-800 focus:border-emerald-500 focus:ring-emerald-500'
+                      }`}
                     />
                   </div>
+                  {fieldErrors.business_name && (
+                    <p className="text-xs text-red-400 flex items-center gap-1 mt-1">
+                      <AlertCircle className="w-3 h-3 flex-shrink-0" />{fieldErrors.business_name}
+                    </p>
+                  )}
                 </div>
 
                 <div className="space-y-1.5">

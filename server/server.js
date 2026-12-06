@@ -1,11 +1,18 @@
 import express from 'express'
 import cors from 'cors'
 import dotenv from 'dotenv'
+import path from 'path'
+import { fileURLToPath } from 'url'
 import { checkDbStatus } from './config/db.js'
 import authRoutes from './routes/authRoutes.js'
 import turfRoutes from './routes/turfRoutes.js'
+import adminRoutes from './routes/adminRoutes.js'
+import bookingRoutes from './routes/bookingRoutes.js'
 
 dotenv.config()
+
+const __filename = fileURLToPath(import.meta.url)
+const __dirname = path.dirname(__filename)
 
 const app = express()
 const PORT = process.env.PORT || 5000
@@ -22,6 +29,9 @@ app.use(
 // Body parsing middleware
 app.use(express.json())
 app.use(express.urlencoded({ extended: true }))
+
+// Static file serving for uploads
+app.use('/uploads', express.static(path.join(__dirname, 'uploads')))
 
 // Root information endpoint
 app.get('/', (req, res) => {
@@ -43,6 +53,13 @@ app.get('/', (req, res) => {
         update: 'PUT /api/turfs/:id (Owner/Admin)',
         myTurfs: 'GET /api/turfs/owner/my-turfs (Owner)',
       },
+      admin: {
+        stats: 'GET /api/admin/stats (Admin)',
+        owners: 'GET /api/admin/owners (Admin)',
+        ownerStatus: 'PATCH /api/admin/owners/:id/status (Admin)',
+        turfs: 'GET /api/admin/turfs (Admin)',
+        turfStatus: 'PATCH /api/admin/turfs/:id/status (Admin)',
+      },
     },
   })
 })
@@ -52,6 +69,12 @@ app.use('/api/auth', authRoutes)
 
 // Turf Listing Routes
 app.use('/api/turfs', turfRoutes)
+
+// Admin Dashboard & Moderation Routes
+app.use('/api/admin', adminRoutes)
+
+// Customer Booking Routes
+app.use('/api/bookings', bookingRoutes)
 
 
 

@@ -112,13 +112,13 @@ export default function Home() {
 
         {/* Primary Call-to-Action Buttons */}
         <div className="flex flex-col sm:flex-row items-center justify-center gap-3.5 pt-2">
-          <a
-            href="#system-status"
+          <Link
+            to="/turfs"
             className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-xl text-sm font-semibold bg-emerald-500 hover:bg-emerald-400 active:scale-95 text-slate-950 shadow-lg shadow-emerald-500/20 transition-all font-sans"
           >
             <Compass className="w-4 h-4" />
             <span>Explore Turfs</span>
-          </a>
+          </Link>
 
           {!isAuthenticated ? (
             <Link
