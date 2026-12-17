@@ -1,5 +1,7 @@
 import pool from '../config/db.js'
 
+const TIME_STR_REGEX = /^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$|^24:00(?::00)?$/
+
 /**
  * Helper: Converts 'HH:mm' or 'HH:mm:ss' string to minutes from midnight
  */
@@ -26,7 +28,7 @@ function formatTime12Hour(timeStr) {
   const [hStr, mStr] = timeStr.split(':')
   let hours = parseInt(hStr, 10)
   const minutes = mStr || '00'
-  const ampm = hours >= 12 ? 'PM' : 'AM'
+  const ampm = hours >= 12 && hours < 24 ? 'PM' : 'AM'
   hours = hours % 12 || 12
   return `${String(hours).padStart(2, '0')}:${minutes} ${ampm}`
 }
@@ -121,6 +123,26 @@ export async function getTurfSlots(req, res) {
       [turfId, date]
     )
 
+    // Also fetch active bookings on this date to detect any multi-slot overlap
+    const [activeBookings] = await pool.query(
+      `SELECT start_time, end_time
+       FROM bookings
+       WHERE turf_id = ? AND booking_date = ?
+         AND (
+           booking_status = 'confirmed'
+           OR (
+             booking_status = 'pending'
+             AND (hold_expires_at IS NULL OR hold_expires_at > NOW())
+           )
+         )`,
+      [turfId, date]
+    )
+
+    const bookedRanges = activeBookings.map((b) => ({
+      startMins: timeToMinutes(b.start_time),
+      endMins: timeToMinutes(b.end_time),
+    }))
+
     // Map existing slots by start_time (HH:mm)
     const slotMap = new Map()
     for (const slot of existingSlots) {
@@ -138,13 +160,18 @@ export async function getTurfSlots(req, res) {
     let curr = openMins
 
     while (curr + duration <= closeMins) {
+      const slotEndMins = curr + duration
       const startTimeSql = minutesToTime(curr)
-      const endTimeSql = minutesToTime(curr + duration)
+      const endTimeSql = minutesToTime(slotEndMins)
       const timeKey = startTimeSql.slice(0, 5)
 
       let isAvailable = true
       let status = 'available'
-      let existingRecord = slotMap.get(timeKey)
+      const existingRecord = slotMap.get(timeKey)
+
+      const overlapsBooking = bookedRanges.some(
+        (range) => range.startMins < slotEndMins && range.endMins > curr
+      )
 
       if (isPastDate) {
         isAvailable = false
@@ -153,6 +180,9 @@ export async function getTurfSlots(req, res) {
         // Slot has already started or passed today
         isAvailable = false
         status = 'past'
+      } else if (overlapsBooking) {
+        isAvailable = false
+        status = 'booked'
       } else if (existingRecord) {
         const isHoldActive =
           existingRecord.status === 'hold' &&
@@ -209,7 +239,8 @@ export async function getTurfSlots(req, res) {
 
 /**
  * POST /api/bookings
- * Protected (Customer only): Creates a new turf slot reservation with transaction & double-booking prevention.
+ * Protected (Verified Customer only): Creates a continuous single or multi-slot turf reservation
+ * inside a MySQL transaction with deterministic row locking and double-booking prevention.
  */
 export async function createBooking(req, res) {
   const connection = await pool.getConnection()
@@ -224,11 +255,26 @@ export async function createBooking(req, res) {
       })
     }
 
-    let { turf_id, date, start_time, end_time } = req.body
+    // 2. Email verification enforcement for customers
+    if (!user.email_verified) {
+      return res.status(403).json({
+        status: 'error',
+        code: 'EMAIL_NOT_VERIFIED',
+        message: 'Please verify your email address before booking a turf.',
+      })
+    }
+
+    let { turf_id, date, start_time, end_time, slot_times, slots } = req.body
 
     turf_id = Number(turf_id)
     date = typeof date === 'string' ? date.trim() : ''
     start_time = typeof start_time === 'string' ? start_time.trim() : ''
+    end_time = typeof end_time === 'string' ? end_time.trim() : ''
+    const requestedSlotList = Array.isArray(slot_times)
+      ? slot_times
+      : Array.isArray(slots)
+      ? slots
+      : null
 
     if (!turf_id || isNaN(turf_id)) {
       return res.status(400).json({
@@ -244,18 +290,21 @@ export async function createBooking(req, res) {
       })
     }
 
-    if (!start_time) {
+    // Check calendar validity of date (e.g. reject 2026-02-31)
+    const [yr, mo, dy] = date.split('-').map(Number)
+    const parsedDate = new Date(yr, mo - 1, dy)
+    if (
+      parsedDate.getFullYear() !== yr ||
+      parsedDate.getMonth() !== mo - 1 ||
+      parsedDate.getDate() !== dy
+    ) {
       return res.status(400).json({
         status: 'error',
-        message: 'A valid start time is required.',
+        message: 'Invalid calendar booking date.',
       })
     }
 
-    // Normalize start_time to HH:mm:ss
-    const startMins = timeToMinutes(start_time)
-    const startTimeSql = minutesToTime(startMins)
-
-    // 2. Validate turf existence and status
+    // 3. Validate turf existence and status
     const [turfs] = await connection.query(
       `SELECT id, name, price_per_hour, opening_time, closing_time, 
               slot_duration_minutes, approval_status, is_active
@@ -280,7 +329,111 @@ export async function createBooking(req, res) {
       })
     }
 
-    // 3. Validate timing against past date / past time
+    const openMins = timeToMinutes(turf.opening_time || '06:00:00')
+    const closeMins = timeToMinutes(turf.closing_time || '23:00:00')
+    const slotDuration = Number(turf.slot_duration_minutes) || 60
+
+    // 4. Resolve & validate start/end time range (including continuity check if slot list given)
+    let startMins = null
+    let endMins = null
+
+    if (requestedSlotList !== null) {
+      if (requestedSlotList.length === 0) {
+        return res.status(400).json({
+          status: 'error',
+          message: 'Please select at least one time slot.',
+        })
+      }
+
+      const normalizedList = []
+      for (const s of requestedSlotList) {
+        const str = typeof s === 'string' ? s.trim() : ''
+        if (!TIME_STR_REGEX.test(str)) {
+          return res.status(400).json({
+            status: 'error',
+            message: 'Invalid time slot format provided.',
+          })
+        }
+        normalizedList.push(timeToMinutes(str))
+      }
+
+      // Sort ascending and verify uniqueness + consecutive continuity
+      normalizedList.sort((a, b) => a - b)
+      for (let i = 1; i < normalizedList.length; i++) {
+        if (normalizedList[i] === normalizedList[i - 1]) {
+          return res.status(400).json({
+            status: 'error',
+            message: 'Duplicate slots detected in selection.',
+          })
+        }
+        if (normalizedList[i] - normalizedList[i - 1] !== slotDuration) {
+          return res.status(400).json({
+            status: 'error',
+            message: 'Selected slots must be consecutive with no gaps.',
+          })
+        }
+      }
+
+      startMins = normalizedList[0]
+      endMins = normalizedList[normalizedList.length - 1] + slotDuration
+
+      if (start_time && TIME_STR_REGEX.test(start_time) && timeToMinutes(start_time) !== startMins) {
+        return res.status(400).json({
+          status: 'error',
+          message: 'Start time does not match the selected slots.',
+        })
+      }
+      if (end_time && TIME_STR_REGEX.test(end_time) && timeToMinutes(end_time) !== endMins) {
+        return res.status(400).json({
+          status: 'error',
+          message: 'End time does not match the selected slots.',
+        })
+      }
+    } else {
+      if (!start_time || !TIME_STR_REGEX.test(start_time)) {
+        return res.status(400).json({
+          status: 'error',
+          message: 'A valid start time is required.',
+        })
+      }
+
+      startMins = timeToMinutes(start_time)
+      if (end_time) {
+        if (!TIME_STR_REGEX.test(end_time)) {
+          return res.status(400).json({
+            status: 'error',
+            message: 'A valid end time is required.',
+          })
+        }
+        endMins = timeToMinutes(end_time)
+      } else {
+        // Default to 1 slot when end_time is omitted
+        endMins = startMins + slotDuration
+      }
+    }
+
+    if (endMins <= startMins) {
+      return res.status(400).json({
+        status: 'error',
+        message: 'End time must be after start time.',
+      })
+    }
+
+    if (startMins < openMins || endMins > closeMins) {
+      return res.status(400).json({
+        status: 'error',
+        message: `Selected time range falls outside the turf operating hours (${turf.opening_time.slice(0, 5)} - ${turf.closing_time.slice(0, 5)}).`,
+      })
+    }
+
+    if ((startMins - openMins) % slotDuration !== 0 || (endMins - startMins) % slotDuration !== 0) {
+      return res.status(400).json({
+        status: 'error',
+        message: `Selected time range must align with ${slotDuration}-minute slot intervals.`,
+      })
+    }
+
+    // 5. Validate timing against past date / past time
     const todayStr = getTodayString()
     if (date < todayStr) {
       return res.status(400).json({
@@ -293,77 +446,91 @@ export async function createBooking(req, res) {
     if (date === todayStr && startMins <= currentMins) {
       return res.status(400).json({
         status: 'error',
-        message: 'Cannot book a time slot that has already started or passed.',
+        message: 'Cannot book a time slot or range that has already started or passed.',
       })
     }
 
-    // 4. Validate schedule boundaries
-    const openMins = timeToMinutes(turf.opening_time || '06:00:00')
-    const closeMins = timeToMinutes(turf.closing_time || '23:00:00')
-    const duration = Number(turf.slot_duration_minutes) || 60
-    const endMins = startMins + duration
-
-    if (startMins < openMins || endMins > closeMins) {
-      return res.status(400).json({
-        status: 'error',
-        message: `Selected slot falls outside the operating hours (${turf.opening_time.slice(0, 5)} - ${turf.closing_time.slice(0, 5)}).`,
-      })
-    }
-
+    const startTimeSql = minutesToTime(startMins)
     const endTimeSql = minutesToTime(endMins)
+    const totalDurationMinutes = endMins - startMins
     const hourlyRate = Number(turf.price_per_hour)
-    const totalAmount = Number(((hourlyRate * duration) / 60).toFixed(2))
+    const pricePerSlot = Number(((hourlyRate * slotDuration) / 60).toFixed(2))
+    const totalAmount = Number(((hourlyRate * totalDurationMinutes) / 60).toFixed(2))
 
-    // 5. BEGIN TRANSACTION with Pessimistic Locking to Prevent Double-Booking
+    // Build all constituent slot intervals in the continuous range
+    const slotIntervals = []
+    for (let m = startMins; m < endMins; m += slotDuration) {
+      slotIntervals.push({
+        startSql: minutesToTime(m),
+        endSql: minutesToTime(m + slotDuration),
+      })
+    }
+    const slotStartTimes = slotIntervals.map((s) => s.startSql)
+
+    // 6. BEGIN TRANSACTION with Deterministic Pessimistic Row Locking
     await connection.beginTransaction()
 
-    // Step A: Ensure slot record exists in turf_slots (idempotent upsert)
-    await connection.query(
-      `INSERT INTO turf_slots (turf_id, slot_date, start_time, end_time, price, status)
-       VALUES (?, ?, ?, ?, ?, 'available')
-       ON DUPLICATE KEY UPDATE id = LAST_INSERT_ID(id)`,
-      [turf_id, date, startTimeSql, endTimeSql, totalAmount]
-    )
+    // Step A: Ensure all slot records exist in turf_slots (idempotent upserts in ascending order)
+    for (const s of slotIntervals) {
+      await connection.query(
+        `INSERT INTO turf_slots (turf_id, slot_date, start_time, end_time, price, status)
+         VALUES (?, ?, ?, ?, ?, 'available')
+         ON DUPLICATE KEY UPDATE id = LAST_INSERT_ID(id)`,
+        [turf_id, date, s.startSql, s.endSql, pricePerSlot]
+      )
+    }
 
-    // Step B: Acquire row lock on the specific slot
+    // Step B: Acquire row locks on ALL selected slots in ascending order (deadlock-safe)
     const [slotRows] = await connection.query(
-      `SELECT id, status, hold_expires_at, locked_by_user_id
+      `SELECT id, start_time, status, hold_expires_at, locked_by_user_id
        FROM turf_slots
-       WHERE turf_id = ? AND slot_date = ? AND start_time = ?
+       WHERE turf_id = ? AND slot_date = ? AND start_time IN (?)
+       ORDER BY start_time ASC
        FOR UPDATE`,
-      [turf_id, date, startTimeSql]
+      [turf_id, date, slotStartTimes]
     )
 
-    if (slotRows.length === 0) {
+    if (slotRows.length !== slotIntervals.length) {
       await connection.rollback()
       return res.status(500).json({
         status: 'error',
-        message: 'Failed to lock slot for reservation.',
+        message: 'Failed to lock all selected slots for reservation.',
       })
     }
 
-    const slot = slotRows[0]
-    const isHoldActive =
-      slot.status === 'hold' &&
-      slot.hold_expires_at &&
-      new Date(slot.hold_expires_at) > new Date()
+    // Step C: Verify EVERY single slot in the range is available (none booked/maintenance/active hold)
+    const now = new Date()
+    const blockedSlot = slotRows.find((slot) => {
+      const isHoldActive =
+        slot.status === 'hold' &&
+        slot.hold_expires_at &&
+        new Date(slot.hold_expires_at) > now
+      return slot.status === 'booked' || slot.status === 'maintenance' || isHoldActive
+    })
 
-    if (slot.status === 'booked' || slot.status === 'maintenance' || isHoldActive) {
+    if (blockedSlot) {
       await connection.rollback()
       return res.status(409).json({
         status: 'error',
         message:
-          'This time slot has already been booked or held by another customer. Please choose another slot.',
+          'One or more slots in the selected range are already booked or reserved. Please select a different time range.',
       })
     }
 
-    // Step C: Double check overlapping active bookings in bookings table
+    // Step D: Lock & recheck overlapping active bookings in bookings table
     const [existingBookings] = await connection.query(
       `SELECT id FROM bookings
-       WHERE turf_id = ? AND booking_date = ? AND start_time = ?
-         AND booking_status IN ('pending', 'confirmed')
+       WHERE turf_id = ? AND booking_date = ?
+         AND (
+           booking_status = 'confirmed'
+           OR (
+             booking_status = 'pending'
+             AND (hold_expires_at IS NULL OR hold_expires_at > NOW())
+           )
+         )
+         AND start_time < ? AND end_time > ?
        FOR UPDATE`,
-      [turf_id, date, startTimeSql]
+      [turf_id, date, endTimeSql, startTimeSql]
     )
 
     if (existingBookings.length > 0) {
@@ -371,48 +538,58 @@ export async function createBooking(req, res) {
       return res.status(409).json({
         status: 'error',
         message:
-          'This slot is already booked. Double-booking prevented by system constraints.',
+          'Selected time range overlaps with an existing reservation. Double-booking prevented.',
       })
     }
 
-    // Step D: Update turf_slots status to 'booked'
-    await connection.query(
-      `UPDATE turf_slots 
-       SET status = 'booked', locked_by_user_id = ?, updated_at = NOW() 
-       WHERE id = ?`,
-      [user.id, slot.id]
-    )
-
-    // Step E: Generate human-readable booking code
+        // Step E: Generate booking code & create a pending booking
+    // The reservation expires after 10 minutes if payment is not completed.
     const bookingCode = generateBookingCode(date)
 
-    // Step F: Insert new booking record
     const [bookingResult] = await connection.query(
       `INSERT INTO bookings (
-         booking_code, user_id, turf_id, slot_id, booking_date, start_time, end_time,
-         hourly_rate, total_amount, booking_status
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
+         booking_code, user_id, turf_id, slot_id, booking_date,
+         start_time, end_time, duration_minutes, hourly_rate,
+         total_amount, booking_status, hold_expires_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending',
+         DATE_ADD(NOW(), INTERVAL 10 MINUTE))`,
       [
         bookingCode,
         user.id,
         turf_id,
-        slot.id,
+        slotRows[0].id,
         date,
         startTimeSql,
         endTimeSql,
+        totalDurationMinutes,
         hourlyRate,
         totalAmount,
       ]
     )
 
-    // Commit Transaction
+    const bookingId = bookingResult.insertId
+    const slotIds = slotRows.map((s) => s.id)
+
+    // Step F: Temporarily hold all selected slots for 10 minutes.
+    await connection.query(
+      `UPDATE turf_slots
+       SET status = 'hold',
+           locked_by_user_id = ?,
+           booking_id = ?,
+           hold_expires_at = DATE_ADD(NOW(), INTERVAL 10 MINUTE),
+           updated_at = NOW()
+       WHERE id IN (?)`,
+      [user.id, bookingId, slotIds]
+    )
+
+    // Commit entire atomic reservation
     await connection.commit()
 
     return res.status(201).json({
       status: 'success',
-      message: 'Slot booked successfully! Your reservation is recorded.',
+      message: 'Booking reserved successfully!',
       booking: {
-        id: bookingResult.insertId,
+        id: bookingId,
         booking_code: bookingCode,
         turf_id,
         turf_name: turf.name,
@@ -421,7 +598,8 @@ export async function createBooking(req, res) {
         end_time: endTimeSql,
         start_time_formatted: formatTime12Hour(startTimeSql),
         end_time_formatted: formatTime12Hour(endTimeSql),
-        duration_minutes: duration,
+        duration_minutes: totalDurationMinutes,
+        slots_count: slotRows.length,
         hourly_rate: hourlyRate,
         total_amount: totalAmount,
         booking_status: 'pending',
@@ -454,6 +632,7 @@ export async function getMyBookings(req, res) {
          DATE_FORMAT(b.booking_date, '%Y-%m-%d') as booking_date,
          b.start_time,
          b.end_time,
+         COALESCE(b.duration_minutes, TIMESTAMPDIFF(MINUTE, b.start_time, b.end_time)) as duration_minutes,
          b.hourly_rate,
          b.total_amount,
          b.booking_status,
@@ -479,6 +658,7 @@ export async function getMyBookings(req, res) {
 
     const formattedBookings = bookings.map((b) => ({
       ...b,
+      duration_minutes: Number(b.duration_minutes) || (timeToMinutes(b.end_time) - timeToMinutes(b.start_time)),
       start_time_formatted: formatTime12Hour(b.start_time),
       end_time_formatted: formatTime12Hour(b.end_time),
       total_amount: Number(b.total_amount),
@@ -517,15 +697,18 @@ export async function getBookingById(req, res) {
       `SELECT 
          b.*,
          DATE_FORMAT(b.booking_date, '%Y-%m-%d') as booking_date_str,
+         COALESCE(b.duration_minutes, TIMESTAMPDIFF(MINUTE, b.start_time, b.end_time)) as duration_minutes,
          t.name as turf_name,
          t.city as turf_city,
          t.address as turf_address,
          t.sports_supported,
+         o.user_id as turf_owner_user_id,
          u.full_name as customer_name,
          u.email as customer_email,
          u.phone as customer_phone
        FROM bookings b
        JOIN turfs t ON b.turf_id = t.id
+       JOIN turf_owners o ON t.owner_id = o.id
        JOIN users u ON b.user_id = u.id
        WHERE b.id = ?`,
       [bookingId]
@@ -541,10 +724,11 @@ export async function getBookingById(req, res) {
     const booking = bookings[0]
 
     // Authorization: User must be booking customer, turf owner, or admin
-    const isOwner = req.user.id === booking.user_id
+    const isCustomer = req.user.id === booking.user_id
+    const isTurfOwner = req.user.id === booking.turf_owner_user_id
     const isAdmin = req.user.role === 'admin'
 
-    if (!isOwner && !isAdmin) {
+    if (!isCustomer && !isTurfOwner && !isAdmin) {
       return res.status(403).json({
         status: 'error',
         message: 'Unauthorized. You cannot view bookings of other users.',
@@ -556,6 +740,7 @@ export async function getBookingById(req, res) {
       booking: {
         ...booking,
         booking_date: booking.booking_date_str,
+        duration_minutes: Number(booking.duration_minutes) || (timeToMinutes(booking.end_time) - timeToMinutes(booking.start_time)),
         start_time_formatted: formatTime12Hour(booking.start_time),
         end_time_formatted: formatTime12Hour(booking.end_time),
         total_amount: Number(booking.total_amount),
@@ -601,6 +786,7 @@ export async function getOwnerBookings(req, res) {
          DATE_FORMAT(b.booking_date, '%Y-%m-%d') as booking_date,
          b.start_time,
          b.end_time,
+         COALESCE(b.duration_minutes, TIMESTAMPDIFF(MINUTE, b.start_time, b.end_time)) as duration_minutes,
          b.hourly_rate,
          b.total_amount,
          b.booking_status,
@@ -630,6 +816,7 @@ export async function getOwnerBookings(req, res) {
 
     const formattedBookings = bookings.map((b) => ({
       ...b,
+      duration_minutes: Number(b.duration_minutes) || (timeToMinutes(b.end_time) - timeToMinutes(b.start_time)),
       start_time_formatted: formatTime12Hour(b.start_time),
       end_time_formatted: formatTime12Hour(b.end_time),
       total_amount: Number(b.total_amount),

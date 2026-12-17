@@ -8,6 +8,7 @@ import authRoutes from './routes/authRoutes.js'
 import turfRoutes from './routes/turfRoutes.js'
 import adminRoutes from './routes/adminRoutes.js'
 import bookingRoutes from './routes/bookingRoutes.js'
+import paymentRoutes from './routes/paymentRoutes.js'
 
 dotenv.config()
 
@@ -76,6 +77,8 @@ app.use('/api/admin', adminRoutes)
 // Customer Booking Routes
 app.use('/api/bookings', bookingRoutes)
 
+app.use('/api/payments', paymentRoutes)
+
 
 
 // Server Health Check endpoint
@@ -111,15 +114,18 @@ app.use((err, req, res, next) => {
   })
 })
 
-// Start server
-app.listen(PORT, () => {
-  console.log(`\n======================================================`)
-  console.log(`⚽ Book My Slot – PlayMapJS Backend Server`)
-  console.log(`======================================================`)
-  console.log(`🚀 Server running on: http://localhost:${PORT}`)
-  console.log(`🩺 Health check URL:  http://localhost:${PORT}/api/health`)
-  console.log(`🌐 Allowed Client:    ${CLIENT_URL}`)
-  console.log(`======================================================\n`)
-})
+// Start server only when executed directly (allows test suites to import app without port conflicts)
+const isMainModule = process.argv[1] && path.resolve(process.argv[1]) === __filename
+if (isMainModule) {
+  app.listen(PORT, () => {
+    console.log(`\n======================================================`)
+    console.log(`⚽ Book My Slot – PlayMapJS Backend Server`)
+    console.log(`======================================================`)
+    console.log(`🚀 Server running on: http://localhost:${PORT}`)
+    console.log(`🩺 Health check URL:  http://localhost:${PORT}/api/health`)
+    console.log(`🌐 Allowed Client:    ${CLIENT_URL}`)
+    console.log(`======================================================\n`)
+  })
+}
 
 export default app

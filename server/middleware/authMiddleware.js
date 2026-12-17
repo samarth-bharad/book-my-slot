@@ -25,6 +25,13 @@ export async function authenticateToken(req, res, next) {
     }
 
     const token = parts[1]
+    if (!token || token === 'null' || token === 'undefined') {
+      return res.status(401).json({
+        status: 'error',
+        message: 'Invalid authentication token.',
+      })
+    }
+
     const secret = process.env.JWT_SECRET
 
     if (!secret) {
@@ -52,9 +59,17 @@ export async function authenticateToken(req, res, next) {
       })
     }
 
+    if (!decoded || !decoded.id) {
+      return res.status(401).json({
+        status: 'error',
+        message: 'Invalid authentication token.',
+      })
+    }
+
     // Verify user exists and is active in database
     const [rows] = await pool.query(
-      `SELECT id, full_name, email, phone, role, is_active, created_at, updated_at 
+      `SELECT id, full_name, email, phone, role, is_active,
+              email_verified, email_verified_at, created_at, updated_at 
        FROM users 
        WHERE id = ?`,
       [decoded.id]
@@ -147,7 +162,7 @@ export async function optionalAuthenticate(req, res, next) {
     }
 
     const [rows] = await pool.query(
-      `SELECT id, full_name, email, phone, role, is_active 
+      `SELECT id, full_name, email, phone, role, is_active, email_verified, email_verified_at 
        FROM users 
        WHERE id = ?`,
       [decoded.id]

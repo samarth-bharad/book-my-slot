@@ -16,6 +16,10 @@ import CreateTurf from './pages/owner/CreateTurf'
 import EditTurf from './pages/owner/EditTurf'
 import OwnerBookings from './pages/owner/OwnerBookings'
 import MyBookings from './pages/MyBookings'
+import VerifyEmail from './pages/VerifyEmail'
+import ForgotPassword from './pages/ForgotPassword'
+import ResetPassword from './pages/ResetPassword'
+import EmailVerificationBanner from './components/EmailVerificationBanner'
 
 export default function App() {
   return (
@@ -31,12 +35,18 @@ export default function App() {
           {/* Navigation Bar */}
           <Navbar />
 
+          {/* Unverified Email Notice for Customers */}
+          <EmailVerificationBanner />
+
           {/* Main Content */}
           <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-8 sm:py-12 relative z-10">
             <Routes>
               <Route path="/" element={<Home />} />
               <Route path="/login" element={<Login />} />
               <Route path="/register" element={<Register />} />
+              <Route path="/verify-email" element={<VerifyEmail />} />
+              <Route path="/forgot-password" element={<ForgotPassword />} />
+              <Route path="/reset-password" element={<ResetPassword />} />
               <Route path="/turfs" element={<TurfList />} />
               <Route path="/turfs/:id" element={<TurfDetails />} />
 

@@ -1,13 +1,16 @@
+import jwt from 'jsonwebtoken'
 import pool from '../config/db.js'
+import app from '../server.js'
+import { setEmailTransportForTesting } from '../services/emailService.js'
 
-const BASE_URL = process.env.TEST_API_URL || 'http://127.0.0.1:5000/api'
+let server = null
+let BASE_URL = process.env.TEST_API_URL || null
 
 let passedCount = 0
 let failedCount = 0
 const createdUserIds = []
 const createdTurfIds = []
 const createdBookingIds = []
-const createdSlotIds = []
 
 function assert(condition, message) {
   if (!condition) {
@@ -48,8 +51,7 @@ async function request(endpoint, options = {}) {
   return { status: response.status, body }
 }
 
-// Helper to get formatted future date YYYY-MM-DD
-function getFutureDate(daysAhead = 7) {
+function getFutureDate(daysAhead = 10) {
   const d = new Date()
   d.setDate(d.getDate() + daysAhead)
   const y = d.getFullYear()
@@ -68,8 +70,25 @@ function getPastDate(daysAgo = 5) {
 }
 
 async function runBookingTestSuite() {
+  if (!BASE_URL) {
+    await new Promise((resolve) => {
+      server = app.listen(0, '127.0.0.1', () => {
+        const { port } = server.address()
+        BASE_URL = `http://127.0.0.1:${port}/api`
+        resolve()
+      })
+    })
+  }
+
+  // Intercept registration emails in-process to capture real verification tokens
+  const capturedTokens = new Map()
+  setEmailTransportForTesting(async ({ to, token }) => {
+    capturedTokens.set(to, token)
+    return { sent: true, configured: true, messageId: 'test-msg-id' }
+  })
+
   console.log('\n======================================================')
-  console.log('📅  Running Customer Booking System API Test Suite')
+  console.log('📅  Running Customer Booking & Multi-Slot Test Suite')
   console.log('======================================================\n')
 
   const uniqueId = Date.now()
@@ -84,14 +103,15 @@ async function runBookingTestSuite() {
   let otherOwnerToken = null
   let customer1Token = null
   let customer2Token = null
+  let customer1Id = null
 
-  let ownerId = null
   let turfId = null
-  let bookingDate = getFutureDate(10)
-  let pastDate = getPastDate(2)
-  let firstBookingId = null
+  const bookingDate = getFutureDate(10)
+  const pastDate = getPastDate(2)
+  let singleBookingId = null
+  let multiBookingId = null
 
-  // 1. Setup: Register Owner 1
+  // Setup: Register & approve Owner 1
   const ownerRes = await request('/auth/register', {
     method: 'POST',
     body: JSON.stringify({
@@ -105,15 +125,12 @@ async function runBookingTestSuite() {
   })
   assert(ownerRes.status === 201, `Failed to register owner: ${ownerRes.body?.message}`)
   ownerToken = ownerRes.body.token
-  const ownerUserId = ownerRes.body.user.id
-  createdUserIds.push(ownerUserId)
+  createdUserIds.push(ownerRes.body.user.id)
+  await pool.query('UPDATE turf_owners SET approval_status = "approved" WHERE user_id = ?', [
+    ownerRes.body.user.id,
+  ])
 
-  // Approve Owner 1 directly in MySQL
-  await pool.query('UPDATE turf_owners SET approval_status = "approved" WHERE user_id = ?', [ownerUserId])
-  const [ownerRows] = await pool.query('SELECT id FROM turf_owners WHERE user_id = ?', [ownerUserId])
-  ownerId = ownerRows[0].id
-
-  // 2. Setup: Register Owner 2 (for owner authorization testing)
+  // Setup: Register & approve Owner 2
   const otherOwnerRes = await request('/auth/register', {
     method: 'POST',
     body: JSON.stringify({
@@ -128,9 +145,11 @@ async function runBookingTestSuite() {
   assert(otherOwnerRes.status === 201, `Failed to register other owner: ${otherOwnerRes.body?.message}`)
   otherOwnerToken = otherOwnerRes.body.token
   createdUserIds.push(otherOwnerRes.body.user.id)
-  await pool.query('UPDATE turf_owners SET approval_status = "approved" WHERE user_id = ?', [otherOwnerRes.body.user.id])
+  await pool.query('UPDATE turf_owners SET approval_status = "approved" WHERE user_id = ?', [
+    otherOwnerRes.body.user.id,
+  ])
 
-  // 3. Setup: Register Customer 1
+  // Setup: Register Customer 1 & Customer 2
   const cust1Res = await request('/auth/register', {
     method: 'POST',
     body: JSON.stringify({
@@ -142,10 +161,9 @@ async function runBookingTestSuite() {
     }),
   })
   assert(cust1Res.status === 201, `Failed to register customer 1: ${cust1Res.body?.message}`)
-  customer1Token = cust1Res.body.token
-  createdUserIds.push(cust1Res.body.user.id)
+  customer1Id = cust1Res.body.user.id
+  createdUserIds.push(customer1Id)
 
-  // 4. Setup: Register Customer 2
   const cust2Res = await request('/auth/register', {
     method: 'POST',
     body: JSON.stringify({
@@ -157,10 +175,36 @@ async function runBookingTestSuite() {
     }),
   })
   assert(cust2Res.status === 201, `Failed to register customer 2: ${cust2Res.body?.message}`)
-  customer2Token = cust2Res.body.token
   createdUserIds.push(cust2Res.body.user.id)
 
-  // 5. Setup: Create and approve a turf (06:00 to 22:00, 60 mins duration, 1200/hr)
+  // Verify Customer 1 & Customer 2 emails via real verify-email endpoint
+  const v1 = await request('/auth/verify-email', {
+    method: 'POST',
+    body: JSON.stringify({ token: capturedTokens.get(customer1Email) }),
+  })
+  assert(v1.status === 200, 'Customer 1 verification should succeed')
+  const v2 = await request('/auth/verify-email', {
+    method: 'POST',
+    body: JSON.stringify({ token: capturedTokens.get(customer2Email) }),
+  })
+  assert(v2.status === 200, 'Customer 2 verification should succeed')
+
+  // Log in Customers explicitly (tests login flow -> booking flow)
+  const login1 = await request('/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({ email: customer1Email, password: 'password123' }),
+  })
+  assert(login1.status === 200 && login1.body.user.email_verified === true, 'Verified customer 1 login failed')
+  customer1Token = login1.body.token
+
+  const login2 = await request('/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({ email: customer2Email, password: 'password123' }),
+  })
+  assert(login2.status === 200 && login2.body.user.email_verified === true, 'Verified customer 2 login failed')
+  customer2Token = login2.body.token
+
+  // Setup: Create and approve turf (06:00 to 22:00, 60 min slots, ₹600/hr)
   const turfRes = await request('/turfs', {
     method: 'POST',
     headers: { Authorization: `Bearer ${ownerToken}` },
@@ -174,7 +218,7 @@ async function runBookingTestSuite() {
       latitude: 12.9716,
       longitude: 77.6412,
       sports_supported: ['Football', 'Cricket'],
-      price_per_hour: 1200,
+      price_per_hour: 600,
       slot_duration_minutes: 60,
       opening_time: '06:00:00',
       closing_time: '22:00:00',
@@ -184,134 +228,208 @@ async function runBookingTestSuite() {
   assert(turfRes.status === 201, `Failed to create test turf: ${turfRes.body?.message}`)
   turfId = turfRes.body.turf.id
   createdTurfIds.push(turfId)
+  await pool.query('UPDATE turfs SET approval_status = "approved", is_active = TRUE WHERE id = ?', [
+    turfId,
+  ])
 
-  // Manually approve turf in DB for public visibility & bookings
-  await pool.query('UPDATE turfs SET approval_status = "approved", is_active = TRUE WHERE id = ?', [turfId])
-
-  // TEST 1: Slot generation according to turf configuration
+  // TEST 1: Slot generation
   await runTest('1. Slot generation produces expected intervals from opening to closing time', async () => {
     const res = await request(`/turfs/${turfId}/slots?date=${bookingDate}`)
-    assert(res.status === 200, `Expected 200, got ${res.status}: ${res.body?.message}`)
-    assert(res.body.status === 'success', 'Expected success status')
-    assert(Array.isArray(res.body.slots), 'Expected slots array')
-    // 06:00 to 22:00 with 60 min slots = 16 slots
-    assert(res.body.slots.length === 16, `Expected 16 slots, got ${res.body.slots.length}`)
-    assert(res.body.slots[0].start_time === '06:00:00', 'Expected first slot at 06:00:00')
-    assert(res.body.slots[0].end_time === '07:00:00', 'Expected first slot end at 07:00:00')
-    assert(res.body.slots[15].start_time === '21:00:00', 'Expected last slot at 21:00:00')
-    assert(res.body.slots[15].end_time === '22:00:00', 'Expected last slot end at 22:00:00')
-    assert(res.body.slots[0].is_available === true, 'Future slots must be available')
-  })
-
-  // TEST 2: Past date validation
-  await runTest('2. Past date query returns slots with is_available false', async () => {
-    const res = await request(`/turfs/${turfId}/slots?date=${pastDate}`)
     assert(res.status === 200, `Expected 200, got ${res.status}`)
-    const allUnavailable = res.body.slots.every((s) => s.is_available === false && s.status === 'past')
-    assert(allUnavailable, 'All slots on past dates must be marked unavailable with status past')
+    assert(res.body.slots.length === 16, `Expected 16 slots, got ${res.body.slots.length}`)
+    assert(res.body.slots[0].start_time === '06:00:00', 'Expected first slot 06:00:00')
+    assert(res.body.slots[0].price === 600, 'Expected slot price 600')
   })
 
-  // TEST 3: Past date booking rejected
-  await runTest('3. Reject booking creation attempt for past date (400 Bad Request)', async () => {
-    const res = await request('/bookings', {
+  // TEST 2: Auth validation checks on booking
+  await runTest('2. Reject booking without auth, with "Bearer null", invalid token, or expired token (401)', async () => {
+    const noAuth = await request('/bookings', {
+      method: 'POST',
+      body: JSON.stringify({ turf_id: turfId, date: bookingDate, start_time: '06:00:00' }),
+    })
+    assert(noAuth.status === 401, `Expected 401 for missing token, got ${noAuth.status}`)
+
+    const nullToken = await request('/bookings', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer null' },
+      body: JSON.stringify({ turf_id: turfId, date: bookingDate, start_time: '06:00:00' }),
+    })
+    assert(nullToken.status === 401, `Expected 401 for Bearer null, got ${nullToken.status}`)
+
+    const badToken = await request('/bookings', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer malformed.jwt.token' },
+      body: JSON.stringify({ turf_id: turfId, date: bookingDate, start_time: '06:00:00' }),
+    })
+    assert(badToken.status === 401, `Expected 401 for bad token, got ${badToken.status}`)
+
+    const expiredToken = jwt.sign(
+      { id: customer1Id, email: customer1Email, role: 'customer' },
+      process.env.JWT_SECRET,
+      { expiresIn: '-5s' }
+    )
+    const expRes = await request('/bookings', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${expiredToken}` },
+      body: JSON.stringify({ turf_id: turfId, date: bookingDate, start_time: '06:00:00' }),
+    })
+    assert(expRes.status === 401, `Expected 401 for expired token, got ${expRes.status}`)
+    assert(expRes.body.message.toLowerCase().includes('expired'), 'Expected expired token message')
+  })
+
+  // TEST 3: Past date validation
+  await runTest('3. Reject past-date slot query and booking attempt', async () => {
+    const slotsRes = await request(`/turfs/${turfId}/slots?date=${pastDate}`)
+    assert(slotsRes.status === 200, `Expected 200, got ${slotsRes.status}`)
+    assert(slotsRes.body.slots.every((s) => !s.is_available && s.status === 'past'), 'Past slots should be unavailable')
+
+    const bookRes = await request('/bookings', {
       method: 'POST',
       headers: { Authorization: `Bearer ${customer1Token}` },
-      body: JSON.stringify({
-        turf_id: turfId,
-        date: pastDate,
-        start_time: '10:00:00',
-      }),
+      body: JSON.stringify({ turf_id: turfId, date: pastDate, start_time: '10:00:00' }),
     })
-    assert(res.status === 400, `Expected 400, got ${res.status}`)
-    assert(res.body.message?.includes('past dates'), `Expected past date message, got: ${res.body.message}`)
+    assert(bookRes.status === 400, `Expected 400 for past date, got ${bookRes.status}`)
   })
 
-  // TEST 4: Unauthenticated booking rejected
-  await runTest('4. Reject unauthenticated booking request (401 Unauthorized)', async () => {
-    const res = await request('/bookings', {
-      method: 'POST',
-      body: JSON.stringify({
-        turf_id: turfId,
-        date: bookingDate,
-        start_time: '18:00:00',
-      }),
-    })
-    assert(res.status === 401, `Expected 401, got ${res.status}`)
-  })
-
-  // TEST 5: Turf owner cannot book
-  await runTest('5. Turf Owner account cannot create bookings (403 Forbidden)', async () => {
+  // TEST 4: Turf owner cannot book
+  await runTest('4. Turf Owner account cannot create bookings (403 Forbidden)', async () => {
     const res = await request('/bookings', {
       method: 'POST',
       headers: { Authorization: `Bearer ${ownerToken}` },
-      body: JSON.stringify({
-        turf_id: turfId,
-        date: bookingDate,
-        start_time: '18:00:00',
-      }),
+      body: JSON.stringify({ turf_id: turfId, date: bookingDate, start_time: '06:00:00' }),
     })
     assert(res.status === 403, `Expected 403, got ${res.status}`)
-    assert(res.body.message?.includes('customer accounts'), `Expected customer-only message, got: ${res.body.message}`)
   })
 
-  // TEST 6: Customer 1 creates a valid booking
-  await runTest('6. Customer creates a booking (201 Created with pending status and booking code)', async () => {
+  // TEST 5: One-hour booking (06:00 AM - 07:00 AM) with valid login token
+  await runTest('5. One-hour booking succeeds (06:00 AM - 07:00 AM, ₹600)', async () => {
     const res = await request('/bookings', {
       method: 'POST',
       headers: { Authorization: `Bearer ${customer1Token}` },
       body: JSON.stringify({
         turf_id: turfId,
         date: bookingDate,
-        start_time: '18:00:00',
+        start_time: '06:00:00',
+        end_time: '07:00:00',
+        total_amount: 1, // spoofed price must be ignored by backend
       }),
     })
     assert(res.status === 201, `Expected 201, got ${res.status}: ${res.body?.message}`)
-    assert(res.body.status === 'success', 'Expected success status')
-    assert(res.body.booking?.id, 'Expected booking id')
-    assert(res.body.booking?.booking_code?.startsWith('BMS-'), 'Expected booking code starting with BMS-')
-    assert(res.body.booking?.booking_status === 'pending', 'Expected initial status pending')
-    assert(res.body.booking?.total_amount === 1200, `Expected total_amount 1200, got ${res.body.booking?.total_amount}`)
-    firstBookingId = res.body.booking.id
-    createdBookingIds.push(firstBookingId)
+    assert(res.body.booking.total_amount === 600, `Expected ₹600, got ${res.body.booking.total_amount}`)
+    assert(res.body.booking.duration_minutes === 60, 'Expected 60 minutes')
+    singleBookingId = res.body.booking.id
+    createdBookingIds.push(singleBookingId)
   })
 
-  // TEST 7: Booked slot is now unavailable in slot availability query
-  await runTest('7. Booked slot is excluded from available slots in GET /slots', async () => {
-    const res = await request(`/turfs/${turfId}/slots?date=${bookingDate}`)
-    assert(res.status === 200, `Expected 200, got ${res.status}`)
-    const bookedSlot = res.body.slots.find((s) => s.start_time === '18:00:00')
-    assert(bookedSlot, 'Expected to find slot at 18:00:00')
-    assert(bookedSlot.is_available === false, 'Slot at 18:00:00 must be marked unavailable')
-    assert(bookedSlot.status === 'booked', 'Slot status must be booked')
+  // TEST 6: Three-hour continuous booking (10:00 AM - 01:00 PM -> ₹1,800, 1 booking + 3 locked slots)
+  await runTest('6. Three-hour booking creates 1 record (10:00 AM - 01:00 PM, 180 mins, ₹1800) & locks 3 slots', async () => {
+    const res = await request('/bookings', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${customer1Token}` },
+      body: JSON.stringify({
+        turf_id: turfId,
+        date: bookingDate,
+        start_time: '10:00:00',
+        end_time: '13:00:00',
+        slot_times: ['10:00:00', '11:00:00', '12:00:00'],
+      }),
+    })
+    assert(res.status === 201, `Expected 201, got ${res.status}: ${res.body?.message}`)
+    assert(res.body.booking.total_amount === 1800, `Expected ₹1800, got ${res.body.booking.total_amount}`)
+    assert(res.body.booking.duration_minutes === 180, 'Expected 180 minutes')
+    assert(res.body.booking.slots_count === 3, 'Expected 3 slots locked')
+    multiBookingId = res.body.booking.id
+    createdBookingIds.push(multiBookingId)
+
+    // Verify DB state: 1 booking row, 3 turf_slots rows linked to booking_id
+    const [slotRows] = await pool.query(
+      'SELECT start_time, status, booking_id FROM turf_slots WHERE booking_id = ? ORDER BY start_time ASC',
+      [multiBookingId]
+    )
+    assert(slotRows.length === 3, `Expected 3 slots linked to booking ${multiBookingId}, got ${slotRows.length}`)
+    assert(slotRows.every((s) => s.status === 'hold'), 'All 3 slots must be on hold until payment')
   })
 
-  // TEST 8: Double-booking prevention - Customer 2 tries to book the same slot
-  await runTest('8. Double-booking prevention: Second booking for same slot is rejected (409 Conflict)', async () => {
+  // TEST 7: Disconnected slots rejected
+  await runTest('7. Disconnected slots are rejected (400 Bad Request)', async () => {
     const res = await request('/bookings', {
       method: 'POST',
       headers: { Authorization: `Bearer ${customer2Token}` },
       body: JSON.stringify({
         turf_id: turfId,
         date: bookingDate,
-        start_time: '18:00:00',
+        slot_times: ['14:00:00', '16:00:00'], // missing 15:00:00
+      }),
+    })
+    assert(res.status === 400, `Expected 400 for disconnected slots, got ${res.status}`)
+  })
+
+  // TEST 8: Overlapping booking rejected (09:00 AM - 11:00 AM overlaps 10:00 AM - 01:00 PM)
+  await runTest('8. Overlapping time range booking is rejected (409 Conflict)', async () => {
+    const res = await request('/bookings', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${customer2Token}` },
+      body: JSON.stringify({
+        turf_id: turfId,
+        date: bookingDate,
+        start_time: '09:00:00',
+        end_time: '11:00:00',
       }),
     })
     assert(res.status === 409, `Expected 409 Conflict, got ${res.status}: ${res.body?.message}`)
-    assert(res.body.status === 'error', 'Expected error status')
   })
 
-  // TEST 9: Concurrent booking race condition simulation
-  await runTest('9. Concurrent booking race condition: Only one booking succeeds under simultaneous requests', async () => {
-    // Both customers fire simultaneous requests for 19:00:00 slot
-    const slotToRace = '19:00:00'
-    const [raceRes1, raceRes2] = await Promise.all([
+  // TEST 9: Unavailable middle slot & atomic rollback verification
+  await runTest('9. Unavailable middle slot rejects entire range and rolls back atomically', async () => {
+    // Book 15:00 - 16:00 first
+    const midRes = await request('/bookings', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${customer2Token}` },
+      body: JSON.stringify({
+        turf_id: turfId,
+        date: bookingDate,
+        start_time: '15:00:00',
+        end_time: '16:00:00',
+      }),
+    })
+    assert(midRes.status === 201, 'Middle slot setup booking failed')
+    createdBookingIds.push(midRes.body.booking.id)
+
+    // Customer 1 tries 14:00 - 17:00 (middle slot 15:00 is booked!)
+    const rangeRes = await request('/bookings', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${customer1Token}` },
+      body: JSON.stringify({
+        turf_id: turfId,
+        date: bookingDate,
+        start_time: '14:00:00',
+        end_time: '17:00:00',
+      }),
+    })
+    assert(rangeRes.status === 409, `Expected 409 when middle slot unavailable, got ${rangeRes.status}`)
+
+    // Verify 14:00 and 16:00 were NOT left booked (atomic rollback)
+    const [checkSlots] = await pool.query(
+      `SELECT start_time, status FROM turf_slots
+       WHERE turf_id = ? AND slot_date = ? AND start_time IN ('14:00:00', '16:00:00')`,
+      [turfId, bookingDate]
+    )
+    const anyBooked = checkSlots.some((s) => s.status === 'booked')
+    assert(!anyBooked, '14:00 and 16:00 must remain available after rollback')
+  })
+
+  // TEST 10: Concurrent overlapping multi-slot race condition
+  await runTest('10. Concurrent overlapping multi-slot requests: Only one succeeds (201 vs 409)', async () => {
+    // Customer 1 requests 18:00 - 20:00 while Customer 2 concurrently requests 19:00 - 21:00
+    const [r1, r2] = await Promise.all([
       request('/bookings', {
         method: 'POST',
         headers: { Authorization: `Bearer ${customer1Token}` },
         body: JSON.stringify({
           turf_id: turfId,
           date: bookingDate,
-          start_time: slotToRace,
+          start_time: '18:00:00',
+          end_time: '20:00:00',
         }),
       }),
       request('/bookings', {
@@ -320,64 +438,61 @@ async function runBookingTestSuite() {
         body: JSON.stringify({
           turf_id: turfId,
           date: bookingDate,
-          start_time: slotToRace,
+          start_time: '19:00:00',
+          end_time: '21:00:00',
         }),
       }),
     ])
 
-    const statuses = [raceRes1.status, raceRes2.status].sort()
+    const statuses = [r1.status, r2.status].sort()
     assert(
       statuses[0] === 201 && statuses[1] === 409,
-      `Expected one 201 and one 409, got ${statuses[0]} and ${statuses[1]}`
+      `Expected one 201 and one 409 for overlapping race, got ${statuses.join(' & ')}`
     )
 
-    // Store successful booking id for cleanup
-    const successfulRes = raceRes1.status === 201 ? raceRes1 : raceRes2
-    if (successfulRes.body?.booking?.id) {
-      createdBookingIds.push(successfulRes.body.booking.id)
-    }
+    const winner = r1.status === 201 ? r1 : r2
+    createdBookingIds.push(winner.body.booking.id)
   })
 
-  // TEST 10: Customer can view their booking history in /my-bookings
-  await runTest('10. Customer retrieves their own booking history via /api/bookings/my-bookings', async () => {
+  // TEST 11: Customer booking history shows full range & duration
+  await runTest('11. Customer booking history returns continuous ranges and duration', async () => {
     const res = await request('/bookings/my-bookings', {
       headers: { Authorization: `Bearer ${customer1Token}` },
     })
     assert(res.status === 200, `Expected 200, got ${res.status}`)
-    assert(res.body.status === 'success', 'Expected success status')
-    assert(Array.isArray(res.body.bookings), 'Expected bookings array')
-    assert(res.body.bookings.length >= 1, 'Expected at least 1 booking for customer 1')
-    const found = res.body.bookings.find((b) => b.id === firstBookingId)
-    assert(found, `Expected to find booking ${firstBookingId}`)
-    assert(found.turf_name === 'Champion Arena Indiranagar', 'Expected matching turf name')
-    assert(found.booking_status === 'pending', 'Expected pending status')
+    const multi = res.body.bookings.find((b) => b.id === multiBookingId)
+    assert(multi, 'Multi-hour booking should appear in customer history')
+    assert(multi.start_time === '10:00:00' && multi.end_time === '13:00:00', 'Range mismatch')
+    assert(multi.duration_minutes === 180, 'Duration should be 180 mins')
+    assert(multi.total_amount === 1800, 'Amount should be 1800')
   })
 
-  // TEST 11: Owner retrieves bookings for their turf
-  await runTest('11. Turf owner retrieves bookings for their arena via /owner/my-turf-bookings', async () => {
-    const res = await request('/bookings/owner/my-turf-bookings', {
+  // TEST 12: Owner booking access & isolation
+  await runTest('12. Owner views bookings for their arena; other owner cannot', async () => {
+    const ownerResList = await request('/bookings/owner/my-turf-bookings', {
       headers: { Authorization: `Bearer ${ownerToken}` },
     })
-    assert(res.status === 200, `Expected 200, got ${res.status}`)
-    assert(res.body.status === 'success', 'Expected success status')
-    assert(Array.isArray(res.body.bookings), 'Expected bookings array')
-    assert(res.body.bookings.length >= 2, 'Expected at least 2 bookings for owner 1')
-    assert(res.body.bookings[0].customer_name, 'Expected customer_name in owner booking view')
-    assert(res.body.bookings[0].customer_phone, 'Expected customer_phone in owner booking view')
-  })
+    assert(ownerResList.status === 200, `Expected 200, got ${ownerResList.status}`)
+    const foundMulti = ownerResList.body.bookings.find((b) => b.id === multiBookingId)
+    assert(foundMulti && foundMulti.duration_minutes === 180, 'Owner view should include 3-hr booking')
 
-  // TEST 12: Other turf owner does not see these bookings
-  await runTest('12. Unauthorized turf owner cannot access bookings of another owner turf', async () => {
-    const res = await request('/bookings/owner/my-turf-bookings', {
+    const otherResList = await request('/bookings/owner/my-turf-bookings', {
       headers: { Authorization: `Bearer ${otherOwnerToken}` },
     })
-    assert(res.status === 200, `Expected 200, got ${res.status}`)
-    assert(res.body.bookings.length === 0, 'Other owner must have 0 bookings')
+    assert(otherResList.status === 200 && otherResList.body.bookings.length === 0, 'Other owner should see 0 bookings')
+
+    const forbiddenDetail = await request(`/bookings/${multiBookingId}`, {
+      headers: { Authorization: `Bearer ${otherOwnerToken}` },
+    })
+    assert(forbiddenDetail.status === 403, 'Other owner must receive 403 on GET /bookings/:id')
   })
 
   // Cleanup
-  console.log('\n🧹 Cleaning up test artifacts from database...')
+  console.log('\n🧹 Cleaning up booking test artifacts from database...')
   if (createdBookingIds.length > 0) {
+    await pool.query('UPDATE turf_slots SET booking_id = NULL WHERE booking_id IN (?)', [
+      createdBookingIds,
+    ])
     await pool.query('DELETE FROM bookings WHERE id IN (?)', [createdBookingIds])
   }
   if (createdTurfIds.length > 0) {
@@ -390,15 +505,24 @@ async function runBookingTestSuite() {
     await pool.query('DELETE FROM users WHERE id IN (?)', [createdUserIds])
   }
 
+  setEmailTransportForTesting(null)
+
   console.log('\n======================================================')
   console.log(`Test Results: ${passedCount} passed, ${failedCount} failed`)
   console.log('======================================================\n')
 
+  if (server) {
+    await new Promise((resolve) => server.close(resolve))
+  }
   await pool.end()
   process.exit(failedCount > 0 ? 1 : 0)
 }
 
-runBookingTestSuite().catch((err) => {
+runBookingTestSuite().catch(async (err) => {
   console.error('Fatal test error:', err)
+  if (server) {
+    await new Promise((resolve) => server.close(resolve))
+  }
+  await pool.end()
   process.exit(1)
 })

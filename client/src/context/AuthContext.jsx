@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useEffect } from 'react'
+import { createContext, useContext, useState, useEffect, useCallback } from 'react'
 
 const AuthContext = createContext(null)
 
@@ -8,43 +8,46 @@ export function AuthProvider({ children }) {
   const [loading, setLoading] = useState(true)
   const [authError, setAuthError] = useState(null)
 
-  // Fetch current user profile whenever token changes
-  useEffect(() => {
-    async function loadUserProfile() {
-      if (!token) {
-        setUser(null)
-        setLoading(false)
-        return
-      }
-
-      try {
-        const response = await fetch('/api/auth/me', {
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
-        })
-
-        if (response.ok) {
-          const data = await response.json()
-          setUser(data.user)
-          setAuthError(null)
-        } else {
-          // Token is invalid or expired
-          console.warn('[Auth] Stored token is invalid or expired. Clearing session.')
-          localStorage.removeItem('bms_token')
-          setToken(null)
-          setUser(null)
-        }
-      } catch (err) {
-        console.error('[Auth] Error verifying user session:', err)
-        // Keep token on network error to allow retry
-      } finally {
-        setLoading(false)
-      }
+  const loadUserProfile = useCallback(async (activeToken = token) => {
+    if (!activeToken) {
+      setUser(null)
+      setLoading(false)
+      return null
     }
 
-    loadUserProfile()
+    try {
+      const response = await fetch('/api/auth/me', {
+        headers: {
+          Authorization: `Bearer ${activeToken}`,
+        },
+      })
+
+      if (response.ok) {
+        const data = await response.json()
+        setUser(data.user)
+        setAuthError(null)
+        return data.user
+      } else {
+        // Token is invalid or expired
+        console.warn('[Auth] Stored token is invalid or expired. Clearing session.')
+        localStorage.removeItem('bms_token')
+        setToken(null)
+        setUser(null)
+        return null
+      }
+    } catch (err) {
+      console.error('[Auth] Error verifying user session:', err)
+      // Keep token on network error to allow retry
+      return null
+    } finally {
+      setLoading(false)
+    }
   }, [token])
+
+  // Fetch current user profile whenever token changes
+  useEffect(() => {
+    loadUserProfile(token)
+  }, [token, loadUserProfile])
 
   /**
    * User Login
@@ -133,6 +136,7 @@ export function AuthProvider({ children }) {
     login,
     register,
     logout,
+    refreshUser: () => loadUserProfile(token),
   }
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

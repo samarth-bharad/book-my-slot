@@ -1,12 +1,25 @@
 import { useState, useEffect } from 'react'
-import { Link, useNavigate, useLocation } from 'react-router-dom'
+import { Link, useNavigate, useLocation, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { Mail, Lock, Eye, EyeOff, LogIn, AlertCircle, CheckCircle2 } from 'lucide-react'
+
+function getSafeRedirectPath(rawRedirect, stateFrom) {
+  if (rawRedirect && rawRedirect.startsWith('/') && !rawRedirect.startsWith('//')) {
+    return rawRedirect
+  }
+  if (stateFrom && typeof stateFrom === 'string' && stateFrom.startsWith('/') && !stateFrom.startsWith('//')) {
+    return stateFrom
+  }
+  return '/'
+}
 
 export default function Login() {
   const navigate = useNavigate()
   const location = useLocation()
+  const [searchParams] = useSearchParams()
   const { login, isAuthenticated } = useAuth()
+
+  const destination = getSafeRedirectPath(searchParams.get('redirect'), location.state?.from)
 
   const [formData, setFormData] = useState({
     email: '',
@@ -20,10 +33,9 @@ export default function Login() {
   // If already logged in, redirect to home or destination
   useEffect(() => {
     if (isAuthenticated) {
-      const destination = location.state?.from || '/'
       navigate(destination, { replace: true })
     }
-  }, [isAuthenticated, navigate, location.state])
+  }, [isAuthenticated, navigate, destination])
 
   const handleChange = (e) => {
     const { name, value } = e.target
@@ -55,7 +67,6 @@ export default function Login() {
       const user = await login(email, password)
       setSuccessMessage(`Welcome back, ${user.full_name}! Redirecting...`)
       setTimeout(() => {
-        const destination = location.state?.from || '/'
         navigate(destination, { replace: true })
       }, 700)
     } catch (err) {
@@ -134,12 +145,20 @@ export default function Login() {
 
             {/* Password Field */}
             <div className="space-y-1.5">
-              <label
-                htmlFor="password"
-                className="block text-[11px] font-semibold uppercase tracking-wider text-slate-300"
-              >
-                Password
-              </label>
+              <div className="flex items-center justify-between">
+                <label
+                  htmlFor="password"
+                  className="block text-[11px] font-semibold uppercase tracking-wider text-slate-300"
+                >
+                  Password
+                </label>
+                <Link
+                  to="/forgot-password"
+                  className="text-xs font-medium text-emerald-400 hover:text-emerald-300 underline underline-offset-4 transition-colors"
+                >
+                  Forgot Password?
+                </Link>
+              </div>
               <div className="relative">
                 <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
                   <Lock className="w-4 h-4" />

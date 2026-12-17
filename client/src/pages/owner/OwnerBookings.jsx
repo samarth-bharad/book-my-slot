@@ -277,6 +277,13 @@ export default function OwnerBookings() {
                       <strong>
                         {b.start_time_formatted} – {b.end_time_formatted}
                       </strong>
+                      {b.duration_minutes ? (
+                        <span className="text-slate-400 text-[11px]">
+                          ({b.duration_minutes >= 60
+                            ? `${Math.floor(b.duration_minutes / 60)}h${b.duration_minutes % 60 ? ` ${b.duration_minutes % 60}m` : ''}`
+                            : `${b.duration_minutes}m`})
+                        </span>
+                      ) : null}
                     </span>
                     <span>•</span>
                     <span className="font-mono text-slate-400 text-[11px]">

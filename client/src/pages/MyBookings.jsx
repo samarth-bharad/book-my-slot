@@ -275,6 +275,13 @@ export default function MyBookings() {
                       <span className="font-semibold">
                         {b.start_time_formatted} – {b.end_time_formatted}
                       </span>
+                      {b.duration_minutes ? (
+                        <span className="text-slate-400 text-[11px]">
+                          ({b.duration_minutes >= 60
+                            ? `${Math.floor(b.duration_minutes / 60)}h${b.duration_minutes % 60 ? ` ${b.duration_minutes % 60}m` : ''}`
+                            : `${b.duration_minutes}m`})
+                        </span>
+                      ) : null}
                     </div>
 
                     <div className="flex items-center gap-1 text-slate-400 font-mono text-[11px]">

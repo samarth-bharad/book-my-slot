@@ -126,12 +126,12 @@ export default function Register() {
         }),
       }
 
-      await register(payload)
+      const regResult = await register(payload)
 
       setSuccessMessage(
         role === 'owner'
           ? 'Turf Owner account registered! Your listing will be reviewed by an admin.'
-          : 'Customer account created successfully! Redirecting…'
+          : regResult?.message || 'Customer account created! Please verify your email before booking.'
       )
 
       setTimeout(() => {

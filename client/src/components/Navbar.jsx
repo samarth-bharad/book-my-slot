@@ -44,10 +44,21 @@ export default function Navbar() {
         )
       default:
         return (
-          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/25">
-            <User className="w-3 h-3 text-emerald-400" />
-            Customer
-          </span>
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/25">
+              <User className="w-3 h-3 text-emerald-400" />
+              Customer
+            </span>
+            {!user.email_verified && (
+              <Link
+                to="/verify-email"
+                className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium bg-amber-500/15 text-amber-300 border border-amber-500/25 hover:bg-amber-500/25 transition-colors"
+                title="Verify your email address"
+              >
+                Unverified
+              </Link>
+            )}
+          </div>
         )
     }
   }

@@ -1,6 +1,9 @@
 import pool from '../config/db.js'
+import app from '../server.js'
+import { setEmailTransportForTesting } from '../services/emailService.js'
 
-const BASE_URL = process.env.TEST_API_URL || 'http://127.0.0.1:5000/api/auth'
+let server = null
+let BASE_URL = process.env.TEST_API_URL || null
 
 
 // Test runner helper
@@ -47,6 +50,22 @@ async function request(endpoint, options = {}) {
 }
 
 async function startTestSuite() {
+  if (!BASE_URL) {
+    await new Promise((resolve) => {
+      server = app.listen(0, '127.0.0.1', () => {
+        const { port } = server.address()
+        BASE_URL = `http://127.0.0.1:${port}/api/auth`
+        resolve()
+      })
+    })
+  }
+
+  setEmailTransportForTesting(async () => ({
+    sent: true,
+    configured: true,
+    messageId: 'auth-test-mock',
+  }))
+
   console.log('\n======================================================')
   console.log('🧪 Running Authentication & RBAC API Test Suite')
   console.log('======================================================\n')
@@ -280,10 +299,16 @@ async function startTestSuite() {
     assert(!res.body.user.password_hash, 'password_hash must never be exposed')
   })
 
-  // TEST 9: Protected Route without Token or Invalid Token
-  await runTest('9. Reject protected route with missing or invalid token', async () => {
+  // TEST 9: Protected Route without Token, Null Token, Invalid Token, or Expired Token
+  await runTest('9. Reject protected route with missing, null, invalid, or expired token', async () => {
     const resNoToken = await request('/me', { method: 'GET' })
     assert(resNoToken.status === 401, `Expected 401 for no token, got ${resNoToken.status}`)
+
+    const resNullToken = await request('/me', {
+      method: 'GET',
+      headers: { Authorization: 'Bearer null' },
+    })
+    assert(resNullToken.status === 401, `Expected 401 for Bearer null, got ${resNullToken.status}`)
 
     const resInvalidToken = await request('/me', {
       method: 'GET',
@@ -292,6 +317,18 @@ async function startTestSuite() {
       },
     })
     assert(resInvalidToken.status === 401, `Expected 401 for invalid token, got ${resInvalidToken.status}`)
+
+    const jwt = (await import('jsonwebtoken')).default
+    const expiredToken = jwt.sign(
+      { id: 999999, email: customerEmail, role: 'customer' },
+      process.env.JWT_SECRET,
+      { expiresIn: '-5s' }
+    )
+    const resExpired = await request('/me', {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${expiredToken}` },
+    })
+    assert(resExpired.status === 401, `Expected 401 for expired token, got ${resExpired.status}`)
   })
 
   // TEST 10: Role-Based Access Control (RBAC)
@@ -345,6 +382,10 @@ async function startTestSuite() {
   console.log(`📊 Test Results: ${passedCount} PASSED, ${failedCount} FAILED`)
   console.log('======================================================\n')
 
+  setEmailTransportForTesting(null)
+  if (server) {
+    await new Promise((resolve) => server.close(resolve))
+  }
   await pool.end()
 
   if (failedCount > 0) {
