@@ -9,6 +9,7 @@ import turfRoutes from './routes/turfRoutes.js'
 import adminRoutes from './routes/adminRoutes.js'
 import bookingRoutes from './routes/bookingRoutes.js'
 import paymentRoutes from './routes/paymentRoutes.js'
+import { handleRazorpayWebhook } from './controllers/paymentController.js'
 
 dotenv.config()
 
@@ -25,6 +26,13 @@ app.use(
     origin: [CLIENT_URL, 'http://localhost:5173', 'http://127.0.0.1:5173'],
     credentials: true,
   })
+)
+
+// Razorpay Webhook MUST receive untouched raw JSON buffer before express.json()
+app.post(
+  '/api/payments/webhook',
+  express.raw({ type: 'application/json' }),
+  handleRazorpayWebhook
 )
 
 // Body parsing middleware

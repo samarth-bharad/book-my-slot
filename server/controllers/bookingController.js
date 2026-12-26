@@ -1,3 +1,4 @@
+import crypto from 'crypto'
 import pool from '../config/db.js'
 
 const TIME_STR_REGEX = /^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$|^24:00(?::00)?$/
@@ -53,12 +54,57 @@ function getCurrentMinutes() {
 }
 
 /**
- * Helper: Generates unique, readable booking code e.g. BMS-20261119-A3F9
+ * Helper: Generates unique, readable booking code e.g. BMS-20261119-A3F9C2
  */
 function generateBookingCode(dateStr) {
   const cleanDate = (dateStr || getTodayString()).replace(/-/g, '')
-  const randomSuffix = Math.random().toString(36).substring(2, 6).toUpperCase()
+  const randomSuffix = crypto.randomBytes(3).toString('hex').toUpperCase()
   return `BMS-${cleanDate}-${randomSuffix}`
+}
+
+/**
+ * Releases expired pending booking holds back to 'cancelled' and frees held turf_slots.
+ * Safe to run inside an existing transaction connection or against the pool.
+ */
+export async function releaseExpiredBookingHolds(dbConn = pool, turfId = null) {
+  const turfFilterBooking = turfId ? 'AND turf_id = ?' : ''
+  const turfFilterSlot = turfId ? 'AND turf_id = ?' : ''
+  const params = turfId ? [turfId] : []
+
+  // 1. Mark expired pending bookings (including legacy NULL-hold pending bookings only if explicitly timed out?
+  // Note: active checkout holds always set hold_expires_at = NOW() + 10 min; anything with hold_expires_at <= NOW() is expired.)
+  await dbConn.query(
+    `UPDATE bookings
+     SET booking_status = 'cancelled',
+         cancellation_reason = COALESCE(cancellation_reason, 'Booking hold expired before payment completion.'),
+         cancelled_at = COALESCE(cancelled_at, NOW()),
+         hold_expires_at = NULL,
+         updated_at = NOW()
+     WHERE booking_status = 'pending'
+       AND hold_expires_at IS NOT NULL
+       AND hold_expires_at <= NOW()
+       ${turfFilterBooking}`,
+    params
+  )
+
+  // 2. Release expired hold slots or slots still linked to cancelled bookings
+  await dbConn.query(
+    `UPDATE turf_slots ts
+     LEFT JOIN bookings b ON ts.booking_id = b.id
+     SET ts.status = 'available',
+         ts.hold_expires_at = NULL,
+         ts.locked_by_user_id = NULL,
+         ts.booking_id = NULL,
+         ts.updated_at = NOW()
+     WHERE ts.status = 'hold'
+       ${turfFilterSlot ? 'AND ts.turf_id = ?' : ''}
+       AND (
+         (ts.hold_expires_at IS NOT NULL AND ts.hold_expires_at <= NOW())
+         OR (ts.hold_expires_at IS NULL AND (b.id IS NULL OR b.booking_status = 'cancelled'))
+         OR b.booking_status = 'cancelled'
+       )`,
+    params
+  )
 }
 
 /**
@@ -115,6 +161,9 @@ export async function getTurfSlots(req, res) {
     const isToday = date === todayStr
     const currentMins = getCurrentMinutes()
 
+    // Release any expired holds for this turf before reading slot availability
+    await releaseExpiredBookingHolds(pool, turfId)
+
     // 2. Fetch existing slot records in turf_slots for this date
     const [existingSlots] = await pool.query(
       `SELECT id, start_time, end_time, price, status, hold_expires_at, locked_by_user_id
@@ -123,25 +172,31 @@ export async function getTurfSlots(req, res) {
       [turfId, date]
     )
 
-    // Also fetch active bookings on this date to detect any multi-slot overlap
+    // Also fetch active bookings on this date to distinguish confirmed vs active payment hold
     const [activeBookings] = await pool.query(
-      `SELECT start_time, end_time
+      `SELECT start_time, end_time, booking_status
        FROM bookings
        WHERE turf_id = ? AND booking_date = ?
          AND (
            booking_status = 'confirmed'
-           OR (
-             booking_status = 'pending'
-             AND (hold_expires_at IS NULL OR hold_expires_at > NOW())
-           )
+           OR (booking_status = 'pending' AND hold_expires_at > NOW())
          )`,
       [turfId, date]
     )
 
-    const bookedRanges = activeBookings.map((b) => ({
-      startMins: timeToMinutes(b.start_time),
-      endMins: timeToMinutes(b.end_time),
-    }))
+    const confirmedRanges = activeBookings
+      .filter((b) => b.booking_status === 'confirmed')
+      .map((b) => ({
+        startMins: timeToMinutes(b.start_time),
+        endMins: timeToMinutes(b.end_time),
+      }))
+
+    const holdRanges = activeBookings
+      .filter((b) => b.booking_status === 'pending')
+      .map((b) => ({
+        startMins: timeToMinutes(b.start_time),
+        endMins: timeToMinutes(b.end_time),
+      }))
 
     // Map existing slots by start_time (HH:mm)
     const slotMap = new Map()
@@ -169,7 +224,10 @@ export async function getTurfSlots(req, res) {
       let status = 'available'
       const existingRecord = slotMap.get(timeKey)
 
-      const overlapsBooking = bookedRanges.some(
+      const overlapsConfirmed = confirmedRanges.some(
+        (range) => range.startMins < slotEndMins && range.endMins > curr
+      )
+      const overlapsHold = holdRanges.some(
         (range) => range.startMins < slotEndMins && range.endMins > curr
       )
 
@@ -180,9 +238,12 @@ export async function getTurfSlots(req, res) {
         // Slot has already started or passed today
         isAvailable = false
         status = 'past'
-      } else if (overlapsBooking) {
+      } else if (overlapsConfirmed) {
         isAvailable = false
         status = 'booked'
+      } else if (overlapsHold) {
+        isAvailable = false
+        status = 'hold'
       } else if (existingRecord) {
         const isHoldActive =
           existingRecord.status === 'hold' &&
@@ -470,6 +531,9 @@ export async function createBooking(req, res) {
     // 6. BEGIN TRANSACTION with Deterministic Pessimistic Row Locking
     await connection.beginTransaction()
 
+    // Release expired holds inside transaction before acquiring slot locks
+    await releaseExpiredBookingHolds(connection, turf_id)
+
     // Step A: Ensure all slot records exist in turf_slots (idempotent upserts in ascending order)
     for (const s of slotIntervals) {
       await connection.query(
@@ -523,10 +587,7 @@ export async function createBooking(req, res) {
        WHERE turf_id = ? AND booking_date = ?
          AND (
            booking_status = 'confirmed'
-           OR (
-             booking_status = 'pending'
-             AND (hold_expires_at IS NULL OR hold_expires_at > NOW())
-           )
+           OR (booking_status = 'pending' AND hold_expires_at > NOW())
          )
          AND start_time < ? AND end_time > ?
        FOR UPDATE`,
@@ -582,6 +643,11 @@ export async function createBooking(req, res) {
       [user.id, bookingId, slotIds]
     )
 
+    const [createdRow] = await connection.query(
+      'SELECT hold_expires_at FROM bookings WHERE id = ?',
+      [bookingId]
+    )
+
     // Commit entire atomic reservation
     await connection.commit()
 
@@ -603,6 +669,7 @@ export async function createBooking(req, res) {
         hourly_rate: hourlyRate,
         total_amount: totalAmount,
         booking_status: 'pending',
+        hold_expires_at: createdRow[0]?.hold_expires_at || null,
       },
     })
   } catch (error) {
@@ -625,6 +692,9 @@ export async function getMyBookings(req, res) {
   try {
     const userId = req.user.id
 
+    // Clean up expired holds so customer booking list reflects accurate statuses
+    await releaseExpiredBookingHolds(pool)
+
     const [bookings] = await pool.query(
       `SELECT 
          b.id,
@@ -636,6 +706,8 @@ export async function getMyBookings(req, res) {
          b.hourly_rate,
          b.total_amount,
          b.booking_status,
+         b.hold_expires_at,
+         b.cancellation_reason,
          b.created_at,
          t.id as turf_id,
          t.name as turf_name,
@@ -756,6 +828,107 @@ export async function getBookingById(req, res) {
   }
 }
 
+export async function cancelPendingBooking(req, res) {
+  const connection = await pool.getConnection()
+  let inTransaction = false
+  try {
+    const userId = req.user.id
+    const bookingId = Number(req.params.id)
+
+    if (!Number.isInteger(bookingId) || bookingId <= 0) {
+      return res.status(400).json({
+        status: 'error',
+        message: 'Invalid booking ID.',
+      })
+    }
+
+    await connection.beginTransaction()
+    inTransaction = true
+
+    const [bookings] = await connection.query(
+      `SELECT id, user_id, booking_status
+       FROM bookings
+       WHERE id = ? AND user_id = ?
+       FOR UPDATE`,
+      [bookingId, userId]
+    )
+
+    if (bookings.length === 0) {
+      await connection.rollback()
+      return res.status(404).json({
+        status: 'error',
+        message: 'Booking not found.',
+      })
+    }
+
+    const booking = bookings[0]
+
+    if (booking.booking_status === 'confirmed' || booking.booking_status === 'completed') {
+      await connection.rollback()
+      return res.status(400).json({
+        status: 'error',
+        message: 'Confirmed or completed bookings cannot be cancelled through hold release.',
+      })
+    }
+
+    const reason =
+      typeof req.body?.reason === 'string' && req.body.reason.trim()
+        ? req.body.reason.trim().slice(0, 250)
+        : 'Cancelled by customer before payment completion.'
+
+    await connection.query(
+      `UPDATE bookings
+       SET booking_status = 'cancelled',
+           cancellation_reason = COALESCE(cancellation_reason, ?),
+           cancelled_at = COALESCE(cancelled_at, NOW()),
+           hold_expires_at = NULL,
+           updated_at = NOW()
+       WHERE id = ?`,
+      [reason, bookingId]
+    )
+
+    await connection.query(
+      `UPDATE payments
+       SET status = 'failed',
+           failure_reason = COALESCE(failure_reason, ?),
+           updated_at = NOW()
+       WHERE booking_id = ? AND status = 'pending'`,
+      [reason, bookingId]
+    )
+
+    await connection.query(
+      `UPDATE turf_slots
+       SET status = 'available',
+           hold_expires_at = NULL,
+           locked_by_user_id = NULL,
+           booking_id = NULL,
+           updated_at = NOW()
+       WHERE booking_id = ? AND status = 'hold'`,
+      [bookingId]
+    )
+
+    await connection.commit()
+    return res.status(200).json({
+      status: 'success',
+      message: 'Pending booking cancelled and slots released.',
+      booking_id: bookingId,
+    })
+  } catch (error) {
+    if (inTransaction) {
+      try {
+        await connection.rollback()
+      } catch {}
+    }
+    console.error('[cancelPendingBooking error]:', error)
+    return res.status(500).json({
+      status: 'error',
+      message: 'Failed to cancel pending booking.',
+    })
+  } finally {
+    connection.release()
+  }
+}
+
 /**
  * GET /api/bookings/owner/my-turf-bookings
  * Protected (Turf Owner): Lists all bookings for turfs owned by the authenticated owner.
@@ -763,6 +936,9 @@ export async function getBookingById(req, res) {
 export async function getOwnerBookings(req, res) {
   try {
     const userId = req.user.id
+
+    // Clean up expired holds so owner dashboard shows accurate booking statuses
+    await releaseExpiredBookingHolds(pool)
 
     // Find turf owner profile
     const [owners] = await pool.query(

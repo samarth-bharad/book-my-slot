@@ -1,5 +1,76 @@
 import pool from '../config/db.js'
 
+const TIME_STR_REGEX = /^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$|^24:00(?::00)?$/
+
+function timeStringToMinutes(timeStr) {
+  const [h, m] = String(timeStr).split(':').map(Number)
+  return h * 60 + (m || 0)
+}
+
+function parseCommaList(value) {
+  if (Array.isArray(value)) {
+    return value
+      .map((item) => (typeof item === 'string' ? item.trim() : String(item || '').trim()))
+      .filter(Boolean)
+      .join(', ')
+  }
+  if (typeof value === 'string') {
+    return value.trim()
+  }
+  return ''
+}
+
+function isValidCoordinates(lat, lng) {
+  return (
+    Number.isFinite(lat) &&
+    Number.isFinite(lng) &&
+    lat >= -90 &&
+    lat <= 90 &&
+    lng >= -180 &&
+    lng <= 180
+  )
+}
+
+function isSafeImageUrl(url) {
+  if (!url || url.length > 500) return false
+  if (url.startsWith('/uploads/')) return true
+  try {
+    const parsed = new URL(url)
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:'
+  } catch {
+    return false
+  }
+}
+
+async function syncTurfImages(connection, turfId, images, replace = false) {
+  if (!Array.isArray(images)) return
+  if (replace) {
+    await connection.query('DELETE FROM turf_images WHERE turf_id = ?', [turfId])
+  }
+  if (images.length === 0) return
+
+  const hasExplicitCover = images.some((img) => img && img.is_cover)
+  for (let i = 0; i < images.length; i++) {
+    const img = images[i]
+    const imgUrl =
+      typeof img === 'string'
+        ? img.trim()
+        : img?.url
+        ? String(img.url).trim()
+        : img?.image_url
+        ? String(img.image_url).trim()
+        : ''
+    if (imgUrl && isSafeImageUrl(imgUrl)) {
+      const isCover = hasExplicitCover ? Boolean(img.is_cover) : i === 0
+      await connection.query(
+        `INSERT INTO turf_images (turf_id, image_url, caption, is_cover, display_order)
+         VALUES (?, ?, ?, ?, ?)`,
+        [turfId, imgUrl, img?.caption || null, isCover, i]
+      )
+    }
+  }
+}
+
 /**
  * Helper: Generates a URL-friendly slug from turf name and city.
  */
@@ -221,6 +292,7 @@ export async function getTurfById(req, res) {
  */
 export async function createTurf(req, res) {
   const connection = await pool.getConnection()
+  let inTransaction = false
   try {
     const userId = req.user.id
 
@@ -272,7 +344,8 @@ export async function createTurf(req, res) {
     state = typeof state === 'string' ? state.trim() : ''
     pincode = typeof pincode === 'string' ? pincode.trim() : ''
     price_per_hour = Number(price_per_hour)
-    slot_duration_minutes = Number(slot_duration_minutes) || 60
+    slot_duration_minutes =
+      slot_duration_minutes !== undefined ? Number(slot_duration_minutes) : 60
 
     if (!name || name.length < 2) {
       return res.status(400).json({
@@ -290,21 +363,14 @@ export async function createTurf(req, res) {
 
     const lat = Number(latitude)
     const lng = Number(longitude)
-    if (isNaN(lat) || isNaN(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+    if (!isValidCoordinates(lat, lng)) {
       return res.status(400).json({
         status: 'error',
         message: 'Valid GPS latitude (-90 to 90) and longitude (-180 to 180) are required for map placement.',
       })
     }
 
-    // Format sports_supported
-    let sportsStr = ''
-    if (Array.isArray(sports_supported)) {
-      sportsStr = sports_supported.join(', ')
-    } else if (typeof sports_supported === 'string') {
-      sportsStr = sports_supported.trim()
-    }
-
+    const sportsStr = parseCommaList(sports_supported)
     if (!sportsStr) {
       return res.status(400).json({
         status: 'error',
@@ -312,27 +378,44 @@ export async function createTurf(req, res) {
       })
     }
 
-    if (isNaN(price_per_hour) || price_per_hour <= 0) {
+    if (!Number.isFinite(price_per_hour) || price_per_hour <= 0) {
       return res.status(400).json({
         status: 'error',
         message: 'A valid hourly rental price greater than 0 is required.',
       })
     }
 
-    const openTime = opening_time ? opening_time.trim() : '06:00:00'
-    const closeTime = closing_time ? closing_time.trim() : '23:00:00'
-    const slug = generateSlug(name, city)
-
-    // Format amenities string
-    let amenitiesStr = ''
-    if (Array.isArray(amenities)) {
-      amenitiesStr = amenities.join(', ')
-    } else if (typeof amenities === 'string') {
-      amenitiesStr = amenities.trim()
+    if (
+      !Number.isInteger(slot_duration_minutes) ||
+      slot_duration_minutes <= 0 ||
+      slot_duration_minutes > 480
+    ) {
+      return res.status(400).json({
+        status: 'error',
+        message: 'Slot duration must be a whole number of minutes between 1 and 480.',
+      })
     }
+
+    const openTime = opening_time ? String(opening_time).trim() : '06:00:00'
+    const closeTime = closing_time ? String(closing_time).trim() : '23:00:00'
+
+    if (
+      !TIME_STR_REGEX.test(openTime) ||
+      !TIME_STR_REGEX.test(closeTime) ||
+      timeStringToMinutes(closeTime) <= timeStringToMinutes(openTime)
+    ) {
+      return res.status(400).json({
+        status: 'error',
+        message: 'Closing time must be a valid time after opening time.',
+      })
+    }
+
+    const slug = generateSlug(name, city)
+    const amenitiesStr = parseCommaList(amenities)
 
     // 3. Insert Turf inside transaction
     await connection.beginTransaction()
+    inTransaction = true
 
     const [turfResult] = await connection.query(
       `INSERT INTO turfs (
@@ -365,28 +448,7 @@ export async function createTurf(req, res) {
     const turfId = turfResult.insertId
 
     // 4. Insert Images if provided
-    if (Array.isArray(images) && images.length > 0) {
-      const hasExplicitCover = images.some((img) => img && img.is_cover)
-      for (let i = 0; i < images.length; i++) {
-        const img = images[i]
-        const imgUrl =
-          typeof img === 'string'
-            ? img.trim()
-            : img?.url
-            ? img.url.trim()
-            : img?.image_url
-            ? img.image_url.trim()
-            : ''
-        if (imgUrl) {
-          const isCover = hasExplicitCover ? Boolean(img.is_cover) : i === 0
-          await connection.query(
-            `INSERT INTO turf_images (turf_id, image_url, caption, is_cover, display_order)
-             VALUES (?, ?, ?, ?, ?)`,
-            [turfId, imgUrl, img.caption || null, isCover, i]
-          )
-        }
-      }
-    }
+    await syncTurfImages(connection, turfId, images, false)
 
     await connection.commit()
 
@@ -405,7 +467,11 @@ export async function createTurf(req, res) {
       },
     })
   } catch (error) {
-    await connection.rollback()
+    if (inTransaction) {
+      try {
+        await connection.rollback()
+      } catch {}
+    }
     console.error('[createTurf error]:', error)
     return res.status(500).json({
       status: 'error',
@@ -422,6 +488,7 @@ export async function createTurf(req, res) {
  */
 export async function updateTurf(req, res) {
   const connection = await pool.getConnection()
+  let inTransaction = false
   try {
     const turfId = Number(req.params.id)
     if (!turfId || isNaN(turfId)) {
@@ -433,7 +500,7 @@ export async function updateTurf(req, res) {
 
     // 1. Verify turf exists and fetch owner
     const [existing] = await connection.query(
-      `SELECT t.*, o.user_id as owner_user_id
+      `SELECT t.*, o.user_id as owner_user_id, o.approval_status as owner_approval_status
        FROM turfs t
        JOIN turf_owners o ON t.owner_id = o.id
        WHERE t.id = ?`,
@@ -460,6 +527,13 @@ export async function updateTurf(req, res) {
       })
     }
 
+    if (isOwner && !isAdmin && currentTurf.owner_approval_status !== 'approved') {
+      return res.status(403).json({
+        status: 'error',
+        message: 'Only approved turf owners can modify turf listings.',
+      })
+    }
+
     // 3. Extract and sanitize fields
     const {
       name,
@@ -481,40 +555,97 @@ export async function updateTurf(req, res) {
       images,
     } = req.body
 
-    const updatedName = name ? name.trim() : currentTurf.name
+    const updatedName = name !== undefined ? String(name).trim() : currentTurf.name
     const updatedDesc = description !== undefined ? description : currentTurf.description
-    const updatedAddress = address ? address.trim() : currentTurf.address
-    const updatedCity = city ? city.trim() : currentTurf.city
-    const updatedState = state ? state.trim() : currentTurf.state
-    const updatedPincode = pincode ? pincode.trim() : currentTurf.pincode
-    const updatedLat = latitude !== undefined ? Number(latitude) : currentTurf.latitude
-    const updatedLng = longitude !== undefined ? Number(longitude) : currentTurf.longitude
-    const updatedPrice = price_per_hour !== undefined ? Number(price_per_hour) : currentTurf.price_per_hour
-    const updatedOpen = opening_time ? opening_time.trim() : currentTurf.opening_time
-    const updatedClose = closing_time ? closing_time.trim() : currentTurf.closing_time
-    const updatedSlotDuration = slot_duration_minutes !== undefined ? Number(slot_duration_minutes) : currentTurf.slot_duration_minutes
+    const updatedAddress = address !== undefined ? String(address).trim() : currentTurf.address
+    const updatedCity = city !== undefined ? String(city).trim() : currentTurf.city
+    const updatedState = state !== undefined ? String(state).trim() : currentTurf.state
+    const updatedPincode = pincode !== undefined ? String(pincode).trim() : currentTurf.pincode
+    const updatedLat =
+      latitude !== undefined ? Number(latitude) : Number(currentTurf.latitude)
+    const updatedLng =
+      longitude !== undefined ? Number(longitude) : Number(currentTurf.longitude)
+    const updatedPrice =
+      price_per_hour !== undefined ? Number(price_per_hour) : Number(currentTurf.price_per_hour)
+    const updatedOpen =
+      opening_time !== undefined ? String(opening_time).trim() : currentTurf.opening_time
+    const updatedClose =
+      closing_time !== undefined ? String(closing_time).trim() : currentTurf.closing_time
+    const updatedSlotDuration =
+      slot_duration_minutes !== undefined
+        ? Number(slot_duration_minutes)
+        : Number(currentTurf.slot_duration_minutes)
     const updatedActive = is_active !== undefined ? Boolean(is_active) : currentTurf.is_active
+
+    if (!updatedName || updatedName.length < 2) {
+      return res.status(400).json({
+        status: 'error',
+        message: 'Turf name is required (minimum 2 characters).',
+      })
+    }
+
+    if (!updatedAddress || !updatedCity || !updatedState || !updatedPincode) {
+      return res.status(400).json({
+        status: 'error',
+        message: 'Complete location information (address, city, state, pincode) is required.',
+      })
+    }
+
+    if (!isValidCoordinates(updatedLat, updatedLng)) {
+      return res.status(400).json({
+        status: 'error',
+        message: 'Valid GPS latitude (-90 to 90) and longitude (-180 to 180) are required.',
+      })
+    }
+
+    if (!Number.isFinite(updatedPrice) || updatedPrice <= 0) {
+      return res.status(400).json({
+        status: 'error',
+        message: 'A valid hourly rental price greater than 0 is required.',
+      })
+    }
+
+    if (
+      !Number.isInteger(updatedSlotDuration) ||
+      updatedSlotDuration <= 0 ||
+      updatedSlotDuration > 480
+    ) {
+      return res.status(400).json({
+        status: 'error',
+        message: 'Slot duration must be a whole number of minutes between 1 and 480.',
+      })
+    }
+
+    if (
+      !TIME_STR_REGEX.test(updatedOpen) ||
+      !TIME_STR_REGEX.test(updatedClose) ||
+      timeStringToMinutes(updatedClose) <= timeStringToMinutes(updatedOpen)
+    ) {
+      return res.status(400).json({
+        status: 'error',
+        message: 'Closing time must be a valid time after opening time.',
+      })
+    }
 
     // When edited by owner, require administrator review again
     const newApprovalStatus = isOwner ? 'pending' : currentTurf.approval_status
     const newRejectionReason = isOwner ? null : currentTurf.rejection_reason
 
-    let sportsStr = currentTurf.sports_supported
-    if (Array.isArray(sports_supported)) {
-      sportsStr = sports_supported.join(', ')
-    } else if (typeof sports_supported === 'string') {
-      sportsStr = sports_supported.trim()
+    const sportsStr =
+      sports_supported !== undefined ? parseCommaList(sports_supported) : currentTurf.sports_supported
+    if (!sportsStr) {
+      return res.status(400).json({
+        status: 'error',
+        message: 'At least one supported sport (e.g. Football, Cricket) is required.',
+      })
     }
 
-    let amenitiesStr = currentTurf.amenities
-    if (Array.isArray(amenities)) {
-      amenitiesStr = amenities.join(', ')
-    } else if (typeof amenities === 'string') {
-      amenitiesStr = amenities.trim()
-    }
+    const amenitiesStr =
+      amenities !== undefined ? parseCommaList(amenities) : currentTurf.amenities
 
     // 4. Update Turf inside transaction
     await connection.beginTransaction()
+    inTransaction = true
 
     await connection.query(
       `UPDATE turfs SET
@@ -562,29 +693,7 @@ export async function updateTurf(req, res) {
     )
 
     // 5. Sync images if provided
-    if (Array.isArray(images)) {
-      await connection.query('DELETE FROM turf_images WHERE turf_id = ?', [turfId])
-      const hasExplicitCover = images.some((img) => img && img.is_cover)
-      for (let i = 0; i < images.length; i++) {
-        const img = images[i]
-        const imgUrl =
-          typeof img === 'string'
-            ? img.trim()
-            : img?.url
-            ? img.url.trim()
-            : img?.image_url
-            ? img.image_url.trim()
-            : ''
-        if (imgUrl) {
-          const isCover = hasExplicitCover ? Boolean(img.is_cover) : i === 0
-          await connection.query(
-            `INSERT INTO turf_images (turf_id, image_url, caption, is_cover, display_order)
-             VALUES (?, ?, ?, ?, ?)`,
-            [turfId, imgUrl, img.caption || null, isCover, i]
-          )
-        }
-      }
-    }
+    await syncTurfImages(connection, turfId, images, true)
 
     await connection.commit()
 
@@ -604,6 +713,11 @@ export async function updateTurf(req, res) {
       },
     })
   } catch (error) {
+    if (inTransaction) {
+      try {
+        await connection.rollback()
+      } catch {}
+    }
     console.error('[updateTurf error]:', error)
     return res.status(500).json({
       status: 'error',

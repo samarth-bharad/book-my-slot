@@ -2,6 +2,7 @@ import express from 'express'
 import {
   createPaymentOrder,
   verifyPayment,
+  handlePaymentFailure,
 } from '../controllers/paymentController.js'
 
 import {
@@ -25,6 +26,14 @@ router.post(
   authenticateToken,
   authorizeRoles('customer'),
   verifyPayment
+)
+
+// Record failed or cancelled payment attempt and release slot hold
+router.post(
+  '/failure',
+  authenticateToken,
+  authorizeRoles('customer'),
+  handlePaymentFailure
 )
 
 export default router

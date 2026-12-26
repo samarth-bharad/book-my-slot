@@ -18,6 +18,7 @@
     "test:admin": "node tests/admin.test.js",
     "test:owner": "node tests/owner.test.js",
     "test:booking": "node tests/booking.test.js",
+    "test:payment": "node tests/payment.test.js",
     "test:email": "node tests/emailVerification.test.js",
     "test:password": "node tests/passwordReset.test.js"
   },
